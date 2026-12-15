@@ -18,6 +18,9 @@
 
 | File | Topic |
 |------|-------|
+| [Public sources for diagnostics and compatibility](public_research_sources.md) | Verified upstream links, evidence rules, and fixture ideas for advisory snapshots, firmware inventory, Hub and W0lfTerm diagnostics, authorized MVT result import, and CLI accessibility. |
+| [Upstream iOS projects](upstream_ios_projects.md) | Five upstream references plus the Revealer Project repos, their compatibility claims, and how they relate to W0lfSword. Also available via `./W0lfSword explain research`. |
+| [Revealer Project upstreams](revealer_projects.md) | Inspection + integration notes for worse_query, AirLift, Lightshield, Serotonin and authd_nday (cloned from the GitHub links on revealer.info), plus the iPhone12,5 iOS 27.2 validation record. |
 | `kernel26_cves.md` | C5.1: kernel-CVE catalog for iOS 26.1-26.6.1 (release map, master CVE table, DirtySlide + CVE-2025-46285 deep dives, top LPE candidates) |
 | `kcwatch.md` | kernel-deltas feed repo design: auto-detect new builds, ranged kernelcache download, XPF offset resolution, per-release change report |
 | `moreprojects_deep_dive.md` | The 5 new `referenceforAI/moreprojects` repos: CVE-2026-20687 (AppleJPEGDriver kernel UAF), DirtySlide (dyld slide LPE), CVE-2026-28990 (EXR ImageIO heap overflow), Glass-Cage duplicate, SEP exhaustion DoS - bug mechanics + W0lfSword relevance + menu-integration assessment |

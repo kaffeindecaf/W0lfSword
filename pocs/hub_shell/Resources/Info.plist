@@ -35,6 +35,14 @@
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Documents/hub.log + hub-report.json must be pullable over USB with
+	     pymobiledevice3 apps pull (documents flag, udid, then bundle id,
+	     remote file, local file) - house_arrest / AFC. App Support log
+	     needs whole-container access (omit the documents flag). -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>UIDeviceFamily</key>

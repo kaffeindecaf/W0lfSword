@@ -127,12 +127,11 @@ Proves:
 
 Does not prove:
 
-- which rule or operation was added or tightened. The surrounding bytes are
-  compiled profile data (SBPL); decoding the encoding around
-  `__TEXT+0xce767` is a separate job, and that decode is what would say whether
-  the pre-fix profile allowed the privilege path 43512 describes.
+- an exact byte-to-clause mapping for `__TEXT+0xce767`. `ipsw sb dec` reports
+  collection-level profile differences, but does not map a segment insertion to
+  one SBPL node.
 - the attribution to 43512, for the reason in §5.
-- anything about behaviour: no profile was evaluated and no device was used.
+- runtime behavior: this was static decoding only; no profile enforcement test or device run was performed.
 
 ## 7. Repro
 
@@ -149,3 +148,43 @@ Does not prove:
 
     # self-test of the insertion locator (synthetic inserts, in-place rewrite)
     scripts/kc_datainsert.py --selftest
+
+## 8. Decoded profile changes (K4.7c, host only)
+
+Decoded the built-in collections from the local 18.7.2, 18.7.3, 26.1 and 26.2
+kernelcaches with `ipsw` 3.1.739. The 18.x collections each decode to 280
+profiles; four profile outputs differ. The 26.1 collection has 283 profiles,
+the 26.2 collection 286, with 14 existing profiles changed as well as profile
+additions/removals.
+
+The `syncdefaultsd` profile removes this literal from its `allow file-write*`,
+`allow file-write-create` and `allow file-write-unlink` rules:
+
+    ${HOME}/Library/${FRONT_USER_HOME}/Library/Logs/PersistentConnection/com.apple.syncdefaultsd*
+
+The correctly rooted `${FRONT_USER_HOME}/Library/Logs/PersistentConnection/...`
+and `.../Library/Logs/CrashReporter/PersistentConnection/...` exceptions remain.
+The same deletion appears in the 26.1 to 26.2 profile comparison.
+
+The 18.7.3 `com.apple.WebKit.Model` and `com.apple.WebKit.WebContent` profiles
+also change the `com.apple.assets.read` filter: the iTunes Store URL-resolution
+literal is replaced by the MobileGestalt cache plist, and a keyboard-cache path
+is included. Both profiles add a narrow `allow file-write*` rule for
+`/private/var/mobile/Containers/Data/PluginKitPlugin/[^/]+/tmp`, requiring the
+`com.apple.sandbox.container` extension and retaining the date-format,
+preferences and device-type exclusions. The WebKit GPU profile's differences
+are predicate-order changes only; this report does not assume they change the
+policy.
+
+These are decoded SBPL deltas, not a confirmed explanation of CVE-2025-43512.
+The output does not prove which individual delta corresponds to the 112-byte
+insertion, whether the advisory refers to one of these profiles, or what an
+affected process could do at runtime. No device was used.
+
+Reproduce the collection exports (outputs are local and gitignored):
+
+    mkdir -p .w0lfsword/sandbox_decode
+    ipsw sb dec .w0lfsword/kernelcaches/macho_18.7.2 --format json -O .w0lfsword/sandbox_decode/all_18.7.2.json
+    ipsw sb dec .w0lfsword/kernelcaches/macho_18.7.3 --format json -O .w0lfsword/sandbox_decode/all_18.7.3.json
+    ipsw sb dec .w0lfsword/kernelcaches/macho_26.1 --format json -O .w0lfsword/sandbox_decode/all_26.1.json
+    ipsw sb dec .w0lfsword/kernelcaches/macho_26.2 --format json -O .w0lfsword/sandbox_decode/all_26.2.json

@@ -1,6 +1,8 @@
 #ifndef W0LFSWORD_HUB_LOG_H
 #define W0LFSWORD_HUB_LOG_H
 
+#include <stddef.h>
+
 // L3.5 — app-owned log store for the W0lfSword Hub.
 //
 // The engine already writes every TweakLog line to four sinks (see
@@ -29,13 +31,20 @@
 extern "C" {
 #endif
 
-// Ring capacity. 128 lines is enough to see the last stages of a run and small
-// enough that the export is a single small write.
+// Legacy ring capacity. Kept at 128 so the L3.5 host contract
+// (tests/hub_log_host_test.c) stays byte-for-byte stable. The app's UI/export
+// path uses the larger verbose ring below (1024 lines, timestamped).
 #define HUB_LOG_LINES 128
 // Longest stored line, including the terminating NUL. Engine lines can be up to
 // 2048 bytes; anything longer is truncated here (and counted) rather than
 // dropped, so the ring can never be overrun by a long line.
 #define HUB_LOG_LINE_MAX 256
+
+// L6.3 — verbose viewer ring. The app displays and exports this ring; it holds
+// 1024 timestamped lines (the requirement's sensible 512-1024 range) so a full
+// launch/probe/exploit trace survives without touching the legacy 128-line API.
+#define HUB_LOG_VIEW_LINES 1024
+#define HUB_LOG_VIEW_LINE_MAX 512
 
 // Clear the ring and the counters. Safe to call before any other function.
 void hub_log_reset(void);
@@ -69,6 +78,38 @@ const char *hub_log_last(void);
 // Returns 0 on success, -1 on a NULL/empty path or a file that cannot be
 // opened. The file is truncated, so a re-export replaces the previous one.
 int hub_log_export(const char *path);
+
+// --- L6.3 verbose viewer ring (1024 lines, timestamped) ---
+
+// Append one timestamped line to the verbose ring. Thread-safe. The timestamp
+// is prepended as "[YYYY-MM-DD HH:MM:SS.mmm] ". Lines longer than
+// HUB_LOG_VIEW_LINE_MAX-1 are truncated and counted.
+void hub_log_view_append(const char *line);
+
+int hub_log_view_count(void);
+unsigned long hub_log_view_total(void);
+unsigned long hub_log_view_overwritten(void);
+unsigned long hub_log_view_truncated(void);
+
+// Copy stored verbose line by age (0 = oldest) into out. Returns 0 on success,
+// -1 on bad arguments or out-of-range index. Safe to call from the UI thread.
+int hub_log_view_line_copy(int index, char *out, size_t outsz);
+
+typedef struct {
+    int count;
+    unsigned long total;
+    unsigned long overwritten;
+    unsigned long truncated;
+    char lines[HUB_LOG_VIEW_LINES][HUB_LOG_VIEW_LINE_MAX];
+} hub_log_view_snapshot_t;
+
+// Copy the counts and oldest-first lines under one lock. Only the first count
+// slots are populated. The caller should keep this large buffer off the stack.
+void hub_log_view_snapshot(hub_log_view_snapshot_t *out);
+
+// Export the verbose ring (timestamped, oldest first) to `path`, fsync'd.
+// Returns 0 on success, -1 on bad path/open failure.
+int hub_log_view_export(const char *path);
 
 #ifdef __cplusplus
 }

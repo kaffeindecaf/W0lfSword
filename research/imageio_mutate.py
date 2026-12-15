@@ -15,12 +15,19 @@ Strategies:
             DQT precision + table ids, DHT class, SOS component/spectral
             fields, APP1 EXIF IFD tags, scan-data desync/truncation, APPn
             declared-length inflation.
+  exr     — structure-aware mutations of an OpenEXR file: version/flags,
+            header attributes (channels/chlist, compression, dataWindow,
+            displayWindow, lineOrder, chunkCount), width/height geometry,
+            channel count / pixel type / sampling, offset-table entries and
+            chunk counts, bounded to safe sizes.
   generic — byte flips at deterministic offsets + truncation variants
             (for HEIF/TIFF/anything without parseable structure).
-  all     — auto-detect per seed by magic (FFD8 -> jpeg, II*/MM* -> dng).
+  all     — auto-detect per seed by magic (FFD8 -> jpeg,
+            76 2F 31 01 -> exr, II*/MM* -> dng).
 
 Usage:
-  imageio_mutate.py <seed> <outdir> [--count N] [--strategy dng|jpeg|generic|all]
+  imageio_mutate.py <seed> <outdir> [--count N]
+                    [--strategy dng|jpeg|exr|generic|all]
                     [--random-seed S] [--manifest file.tsv]
 
 Exit: 0 on success. Writes <outdir>/<stem>_m*.ext files + manifest rows:
@@ -238,6 +245,214 @@ class JPEGInfo:
                     self.app1_exif = (payload + 6, seg_len - 8)
             i = j + 1 + seg_len
         return bool(self.sof or self.dqt or self.sos or self.app1_exif)
+
+
+# ── OpenEXR constants (safe mutation bounds) ──────────────────────
+EXR_MAGIC = b"\x76\x2f\x31\x01"
+EXR_VERSION_NUM = 2
+EXR_TILED_FLAG = 0x00000200
+EXR_LONG_NAMES_FLAG = 0x00000400
+EXR_NON_IMAGE_FLAG = 0x00000800
+EXR_MULTI_PART_FLAG = 0x00001000
+
+EXR_MAX_SAFE_DIMENSION = 0x100000     # 1,048,576 px per axis
+EXR_MAX_SAFE_CHANNELS = 64
+EXR_MAX_SAFE_CHUNKS = 0x100000        # 1,048,576 chunks
+EXR_MAX_OFFSETS_PARSED = 1 << 20      # 1,048,576 offset entries
+EXR_MAX_OFFSET_MUTATIONS = 12
+EXR_SAFE_OFFSET_SLACK = 0x1000        # offsets may point just past EOF
+
+
+class EXRInfo:
+    """Validated, minimal OpenEXR structural parse."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+        self.version_off = 4
+        self.version = None
+        self.version_num = None
+        self.flags = None
+        self.attrs = []
+        self.attr_map = {}
+        self.header_end = None
+        self.channels = []
+        self.chlist = None
+        self.chlist_terminator_off = None
+        self.compression = None        # (abs_offset, value)
+        self.data_window = None        # dict of box2i fields/offsets
+        self.display_window = None
+        self.line_order = None         # (abs_offset, value)
+        self.chunk_count = None        # (abs_offset, value)
+        self.offset_table_start = None
+        self.offset_table_count = 0
+        self.offset_entries = []       # [(abs_offset, uint64_value)]
+        self.parsed = False
+
+    @staticmethod
+    def _read_cstr(d, pos, end):
+        nul = d.find(b"\x00", pos, end)
+        if nul == -1:
+            return None, pos
+        return d[pos:nul], nul + 1
+
+    def _in_bounds(self, off, size):
+        return 0 <= off and off + size <= len(self.data)
+
+    def _parse_chlist(self, rec):
+        d = self.data
+        pos = rec["value_off"]
+        end = pos + rec["size"]
+        while pos < end and len(self.channels) < 1024:
+            name, nextp = self._read_cstr(d, pos, end)
+            if name is None:
+                break
+            if not name:
+                self.chlist_terminator_off = pos
+                break
+            if nextp + 16 > end:
+                break
+            pixel_type = struct.unpack_from("<i", d, nextp)[0]
+            self.channels.append({
+                "name": name,
+                "entry_off": pos,
+                "entry_end": nextp + 16,
+                "pixel_type_off": nextp,
+                "pixel_type": pixel_type,
+                "plinear_off": nextp + 4,
+                "plinear": d[nextp + 4],
+                "x_sampling_off": nextp + 8,
+                "x_sampling": struct.unpack_from("<i", d, nextp + 8)[0],
+                "y_sampling_off": nextp + 12,
+                "y_sampling": struct.unpack_from("<i", d, nextp + 12)[0],
+            })
+            pos = nextp + 16
+
+    def _parse_box(self, rec):
+        off = rec["value_off"]
+        xmin, ymin, xmax, ymax = struct.unpack_from("<iiii", self.data, off)
+        return {
+            "attr": rec,
+            "value_off": off,
+            "xmin_off": off,
+            "ymin_off": off + 4,
+            "xmax_off": off + 8,
+            "ymax_off": off + 12,
+            "xmin": xmin,
+            "ymin": ymin,
+            "xmax": xmax,
+            "ymax": ymax,
+            "width": xmax - xmin + 1,
+            "height": ymax - ymin + 1,
+        }
+
+    def _parse_attrs(self):
+        d = self.data
+        rec = self.attr_map.get(b"channels")
+        if rec and rec["type"] == b"chlist":
+            self.chlist = rec
+            self._parse_chlist(rec)
+
+        rec = self.attr_map.get(b"compression")
+        if rec and rec["size"] >= 1:
+            off = rec["value_off"]
+            self.compression = (off, d[off])
+
+        rec = self.attr_map.get(b"dataWindow")
+        if rec and rec["size"] >= 16:
+            self.data_window = self._parse_box(rec)
+
+        rec = self.attr_map.get(b"displayWindow")
+        if rec and rec["size"] >= 16:
+            self.display_window = self._parse_box(rec)
+
+        rec = self.attr_map.get(b"lineOrder")
+        if rec and rec["size"] >= 1:
+            off = rec["value_off"]
+            self.line_order = (off, d[off])
+
+        rec = self.attr_map.get(b"chunkCount")
+        if rec and rec["size"] >= 4:
+            off = rec["value_off"]
+            self.chunk_count = (off, struct.unpack_from("<i", d, off)[0])
+
+    def _parse_offset_table(self):
+        d = self.data
+        n = len(d)
+        if self.header_end is None or self.header_end > n:
+            return
+        available = (n - self.header_end) // 8
+        if available <= 0:
+            return
+        expected = None
+        if self.chunk_count and self.chunk_count[1] > 0:
+            expected = self.chunk_count[1]
+        elif self.data_window:
+            h = self.data_window["height"]
+            if 0 < h <= available:
+                expected = h
+        if expected is None:
+            return
+        count = min(expected, available, EXR_MAX_OFFSETS_PARSED)
+        if count <= 0:
+            return
+        self.offset_table_start = self.header_end
+        self.offset_table_count = count
+        for i in range(count):
+            off = self.header_end + i * 8
+            val = struct.unpack_from("<Q", d, off)[0]
+            self.offset_entries.append((off, val))
+
+    def parse(self):
+        d = self.data
+        n = len(d)
+        if n < 8 or d[:4] != EXR_MAGIC:
+            return False
+        version = struct.unpack_from("<I", d, 4)[0]
+        self.version = version
+        self.version_num = version & 0xFF
+        self.flags = version & ~0xFF
+        if self.version_num not in (1, EXR_VERSION_NUM):
+            return False
+        pos = 8
+        terminated = False
+        while pos < n:
+            name, nextp = self._read_cstr(d, pos, n)
+            if name is None or len(name) > 255:
+                return False
+            if not name:
+                self.header_end = nextp
+                terminated = True
+                break
+            pos = nextp
+            type_name, nextp = self._read_cstr(d, pos, n)
+            if type_name is None or len(type_name) > 255:
+                return False
+            pos = nextp
+            if pos + 4 > n:
+                return False
+            size = struct.unpack_from("<I", d, pos)[0]
+            size_off = pos
+            pos += 4
+            if size > n - pos:
+                return False
+            rec = {
+                "name": name,
+                "type": type_name,
+                "size_off": size_off,
+                "size": size,
+                "value_off": pos,
+            }
+            self.attrs.append(rec)
+            self.attr_map.setdefault(name, rec)
+            pos += size
+        if not terminated:
+            return False
+        self._parse_attrs()
+        if not (self.channels or self.data_window or self.compression):
+            return False
+        self._parse_offset_table()
+        self.parsed = True
+        return True
 
 
 class Mutator:
@@ -502,6 +717,280 @@ class Mutator:
                                             new_len, f"APPn length {old_len}->{new_len}"))
         return rows
 
+    # ── EXR structure-aware recipes (libAppleEXR / ImageIO surface) ──
+    def mutate_exr(self, s: EXRInfo):
+        rows = []
+        base = bytes(self.data)
+
+        def emit_byte(off, new_value, desc):
+            if off is None or off < 0 or off >= len(base):
+                return
+            new_value &= 0xFF
+            old = base[off]
+            if old == new_value:
+                return
+            d = bytearray(base)
+            d[off] = new_value
+            rows.append(self._write(d, "exr", off, old, new_value, desc))
+
+        def emit_struct(off, fmt, new_value, desc, old_value=None):
+            size = struct.calcsize(fmt)
+            if off is None or off < 0 or off + size > len(base):
+                return
+            if old_value is None:
+                old_value = struct.unpack_from(fmt, base, off)[0]
+            if old_value == new_value:
+                return
+            if fmt == "<i" and not (-(1 << 31) <= new_value <= (1 << 31) - 1):
+                return
+            if fmt == "<I" and not (0 <= new_value <= 0xFFFFFFFF):
+                return
+            if fmt == "<Q" and not (0 <= new_value <= 0xFFFFFFFFFFFFFFFF):
+                return
+            d = bytearray(base)
+            struct.pack_into(fmt, d, off, new_value)
+            old_disp = old_value & 0xFFFFFFFF if old_value < 0 else old_value
+            new_disp = new_value & 0xFFFFFFFF if new_value < 0 else new_value
+            rows.append(self._write(d, "exr", off, old_disp, new_disp, desc))
+
+        # Version / flag word.
+        for new_v in (0, 1, 3,
+                      EXR_VERSION_NUM | EXR_TILED_FLAG,
+                      EXR_VERSION_NUM | EXR_LONG_NAMES_FLAG,
+                      EXR_VERSION_NUM | EXR_NON_IMAGE_FLAG,
+                      EXR_VERSION_NUM | EXR_MULTI_PART_FLAG):
+            if new_v != s.version:
+                emit_struct(s.version_off, "<I", new_v,
+                            f"EXR version/flags 0x{s.version:X}->0x{new_v:X}")
+
+        # Compression / lineOrder attribute values.
+        if s.compression:
+            off, cur = s.compression
+            for target in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xFF):
+                if target != cur:
+                    emit_byte(off, target, f"EXR compression {cur}->{target}")
+        if s.line_order:
+            off, cur = s.line_order
+            for target in (0, 1, 2, 3, 0xFF):
+                if target != cur:
+                    emit_byte(off, target, f"EXR lineOrder {cur}->{target}")
+
+        def mutate_box(label, box):
+            if not box:
+                return
+            xmin, ymin = box["xmin"], box["ymin"]
+            w, h = box["width"], box["height"]
+
+            width_targets = []
+            for t in (0, 1, 2, 0x4000, 0x10000):
+                if 0 <= t <= EXR_MAX_SAFE_DIMENSION and t != w and t not in width_targets:
+                    width_targets.append(t)
+            if (0 < w <= EXR_MAX_SAFE_DIMENSION // 2
+                    and w * 2 <= EXR_MAX_SAFE_DIMENSION and w * 2 not in width_targets):
+                width_targets.append(w * 2)
+            for t in width_targets:
+                emit_struct(box["xmax_off"], "<i", xmin + t - 1,
+                            f"EXR {label} width {w}->{t}")
+
+            height_targets = []
+            for t in (0, 1, 2, 0x4000, 0x10000):
+                if 0 <= t <= EXR_MAX_SAFE_DIMENSION and t != h and t not in height_targets:
+                    height_targets.append(t)
+            if (0 < h <= EXR_MAX_SAFE_DIMENSION // 2
+                    and h * 2 <= EXR_MAX_SAFE_DIMENSION and h * 2 not in height_targets):
+                height_targets.append(h * 2)
+            for t in height_targets:
+                emit_struct(box["ymax_off"], "<i", ymin + t - 1,
+                            f"EXR {label} height {h}->{t}")
+
+            if (0 < w <= EXR_MAX_SAFE_DIMENSION
+                    and 0 < h <= EXR_MAX_SAFE_DIMENSION and w != h):
+                new_xmax = xmin + h - 1
+                new_ymax = ymin + w - 1
+                if (-(1 << 31) <= new_xmax <= (1 << 31) - 1
+                        and -(1 << 31) <= new_ymax <= (1 << 31) - 1
+                        and (new_xmax != box["xmax"] or new_ymax != box["ymax"])):
+                    d = bytearray(base)
+                    struct.pack_into("<i", d, box["xmax_off"], new_xmax)
+                    struct.pack_into("<i", d, box["ymax_off"], new_ymax)
+                    rows.append(self._write(
+                        d, "exr", box["xmax_off"],
+                        box["xmax"] & 0xFFFFFFFF, new_xmax & 0xFFFFFFFF,
+                        f"EXR {label} swap {w}x{h}->{h}x{w}"))
+
+        mutate_box("dataWindow", s.data_window)
+        mutate_box("displayWindow", s.display_window)
+
+        # Known CVE-2026-28990 geometry class: 16384 x 65536 wraps 32-bit
+        # size math while keeping the file itself small.
+        if s.data_window:
+            dw = s.data_window
+            tw, th = 0x4000, 0x10000
+            new_xmax = dw["xmin"] + tw - 1
+            new_ymax = dw["ymin"] + th - 1
+            if (-(1 << 31) <= new_xmax <= (1 << 31) - 1
+                    and -(1 << 31) <= new_ymax <= (1 << 31) - 1
+                    and (new_xmax != dw["xmax"] or new_ymax != dw["ymax"])):
+                d = bytearray(base)
+                struct.pack_into("<i", d, dw["xmax_off"], new_xmax)
+                struct.pack_into("<i", d, dw["ymax_off"], new_ymax)
+                rows.append(self._write(
+                    d, "exr", dw["xmax_off"],
+                    dw["xmax"] & 0xFFFFFFFF, new_xmax & 0xFFFFFFFF,
+                    f"EXR CVE-28990 dataWindow {tw}x{th} geometry"))
+
+        # Channel count via structural chlist rebuild (offset table adjusted).
+        if s.chlist and s.channels:
+            entries = [base[ch["entry_off"]:ch["entry_end"]]
+                       for ch in s.channels]
+            count = len(entries)
+
+            def rebuild_chlist(new_entries):
+                new_chlist = b"".join(new_entries) + b"\x00"
+                if len(new_chlist) > 65536:
+                    return None
+                rec = s.chlist
+                attr_size_off = rec["size_off"]
+                value_end = rec["value_off"] + rec["size"]
+                delta = len(new_chlist) - rec["size"]
+                new_header = bytearray(base[:attr_size_off])
+                new_header.extend(struct.pack("<I", len(new_chlist)))
+                new_header.extend(new_chlist)
+                new_header.extend(base[value_end:s.header_end])
+                new_body = bytearray(base[s.header_end:])
+                if delta:
+                    for i, (_abs_off, val) in enumerate(s.offset_entries):
+                        entry_in_body = i * 8
+                        if entry_in_body + 8 > len(new_body):
+                            break
+                        if val >= s.header_end:
+                            nv = val + delta
+                            if nv < 0:
+                                nv = 0
+                            struct.pack_into("<Q", new_body, entry_in_body, nv)
+                return bytes(new_header + new_body)
+
+            if count < EXR_MAX_SAFE_CHANNELS:
+                first = s.channels[0]
+                existing = {ch["name"] for ch in s.channels}
+                candidate = b"Z"
+                suffix = 1
+                while candidate in existing:
+                    candidate = b"Z" + str(suffix).encode()
+                    suffix += 1
+                new_entry = (candidate + b"\x00" + struct.pack(
+                    "<iB3xii", first["pixel_type"], first["plinear"],
+                    first["x_sampling"], first["y_sampling"]))
+                new_data = rebuild_chlist(entries + [new_entry])
+                if new_data is not None and new_data != base:
+                    rows.append(self._write(
+                        new_data, "exr", s.chlist["value_off"],
+                        count, count + 1,
+                        f"EXR chlist channel count {count}->{count + 1} "
+                        f"(add {candidate.decode('latin-1')})"))
+            if count > 1:
+                new_data = rebuild_chlist(entries[:-1])
+                if new_data is not None and new_data != base:
+                    rows.append(self._write(
+                        new_data, "exr", s.chlist["value_off"],
+                        count, count - 1,
+                        f"EXR chlist channel count {count}->{count - 1} (drop last)"))
+            if count > 2:
+                new_data = rebuild_chlist(entries[:1])
+                if new_data is not None and new_data != base:
+                    rows.append(self._write(
+                        new_data, "exr", s.chlist["value_off"],
+                        count, 1,
+                        f"EXR chlist channel count {count}->1 (keep first)"))
+
+        # Per-channel pixel type and sampling fields.
+        for ch in s.channels[:4]:
+            label = ch["name"].decode("latin-1", "replace")
+            cur = ch["pixel_type"]
+            for target in (0, 1, 2, 3):
+                if target != cur:
+                    emit_struct(ch["pixel_type_off"], "<i", target,
+                                f"EXR channel {label} pixelType {cur}->{target}")
+            for field, off_key, cur_key in (
+                    ("xSampling", "x_sampling_off", "x_sampling"),
+                    ("ySampling", "y_sampling_off", "y_sampling")):
+                cur_s = ch[cur_key]
+                for target in (0, 2):
+                    if target != cur_s:
+                        emit_struct(ch[off_key], "<i", target,
+                                    f"EXR channel {label} {field} {cur_s}->{target}")
+
+        # chunkCount attribute (multipart / chunked headers).
+        if s.chunk_count:
+            off, cur = s.chunk_count
+            base_count = (cur if 0 < cur <= EXR_MAX_SAFE_CHUNKS
+                          else (s.offset_table_count or 1))
+            targets = {0, 1}
+            for t in (base_count - 1, base_count + 1, base_count * 2):
+                if 0 <= t <= EXR_MAX_SAFE_CHUNKS:
+                    targets.add(t)
+            for t in sorted(targets):
+                if t != cur:
+                    emit_struct(off, "<i", t, f"EXR chunkCount {cur}->{t}")
+
+        # Offset table entries: bounded to nearby/safe file offsets.
+        entries = s.offset_entries
+        count = len(entries)
+        if count:
+            indices = []
+            for i in (0, 1, count // 2, count - 1, count // 4, (3 * count) // 4):
+                if 0 <= i < count and i not in indices:
+                    indices.append(i)
+            indices.sort()
+            indices = indices[:EXR_MAX_OFFSET_MUTATIONS]
+            max_safe_off = len(base) + EXR_SAFE_OFFSET_SLACK
+            for i in indices:
+                abs_off, val = entries[i]
+                candidates = (
+                    ("zero", 0),
+                    ("header_end", s.header_end),
+                    ("eof", len(base)),
+                    ("val_plus_1", val + 1),
+                    ("val_minus_1", val - 1 if val > 0 else 0),
+                    ("eof_minus_1", len(base) - 1 if len(base) > 0 else 0),
+                    ("eof_plus_8", len(base) + 8),
+                )
+                seen = {val}
+                emitted = 0
+                for label, cand in candidates:
+                    if cand in seen or cand < 0 or cand > max_safe_off:
+                        continue
+                    seen.add(cand)
+                    emit_struct(abs_off, "<Q", cand,
+                                f"EXR offset[{i}] {val}->{cand} ({label})")
+                    emitted += 1
+                    if emitted >= 5:
+                        break
+
+            if count > 1:
+                first_val = entries[0][1]
+                last_val = entries[-1][1]
+                if any(v != first_val for _, v in entries):
+                    d = bytearray(base)
+                    changed_off = None
+                    old_v = None
+                    for abs_off, val in entries:
+                        if val != first_val:
+                            if changed_off is None:
+                                changed_off = abs_off
+                                old_v = val
+                            struct.pack_into("<Q", d, abs_off, first_val)
+                    if changed_off is not None:
+                        rows.append(self._write(
+                            d, "exr", changed_off, old_v, first_val,
+                            f"EXR offset table all entries -> offset[0] ({first_val})"))
+                if last_val != first_val:
+                    emit_struct(entries[0][0], "<Q", last_val,
+                                f"EXR offset[0] -> offset[{count - 1}] ({last_val})")
+                    emit_struct(entries[-1][0], "<Q", first_val,
+                                f"EXR offset[{count - 1}] -> offset[0] ({first_val})")
+        return rows
+
     # ── Generic recipes (any container) ───────────────────────────
     def mutate_generic(self, count=8):
         rows = []
@@ -538,6 +1027,8 @@ def detect_strategy(data: bytes):
     """Auto-pick a strategy from magic bytes."""
     if data[:2] == b"\xff\xd8":
         return "jpeg"
+    if data[:4] == EXR_MAGIC:
+        return "exr"
     if data[:4] in (b"II\x2a\x00", b"MM\x00\x2a"):
         return "dng"
     return "generic"
@@ -548,8 +1039,9 @@ def main():
     ap.add_argument("seed", type=Path)
     ap.add_argument("outdir", type=Path)
     ap.add_argument("--count", type=int, default=24,
-                    help="target mutations per seed (dng/jpeg recipes fixed; generic uses this)")
-    ap.add_argument("--strategy", choices=["dng", "jpeg", "generic", "all"], default="all")
+                    help="target mutations per seed (dng/jpeg/exr recipes fixed; generic uses this)")
+    ap.add_argument("--strategy", choices=["dng", "jpeg", "exr", "generic", "all"],
+                    default="all")
     ap.add_argument("--random-seed", type=int, default=0xC0FFEE)
     ap.add_argument("--manifest", type=Path, default=None)
     args = ap.parse_args()
@@ -574,6 +1066,10 @@ def main():
         info = JPEGInfo(data)
         if info.parse():
             rows = mut.mutate_jpeg(info)
+    elif args.strategy == "exr":
+        info = EXRInfo(data)
+        if info.parse():
+            rows = mut.mutate_exr(info)
     if not rows:
         rows = mut.mutate_generic(args.count)
 
@@ -590,7 +1086,7 @@ def main():
     if args.strategy != "generic":
         print(f"[+] strategy: {args.strategy}")
     else:
-        print("[+] no DNG/JPEG structure found — generic mutations only")
+        print("[+] no DNG/JPEG/EXR structure found — generic mutations only")
     return 0
 
 

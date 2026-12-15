@@ -34,6 +34,17 @@ int hub_guard_is_disabled(void);
 // Current stored crash count (0 when the counter file is absent/corrupt).
 int hub_guard_crash_count(void);
 
+// L4.3 — app-scoped safe-mode flag (mirrors tweak .filza_safe_mode semantics).
+// 1 if safe mode is active (kernel paths disabled), 0 otherwise.
+int hub_guard_is_safe_mode(void);
+
+// Set (enabled != 0) or clear (enabled == 0) the safe-mode flag file.
+// Returns 0 on success, -1 on error (e.g., uninitialised or I/O failure).
+int hub_guard_set_safe_mode(int enabled);
+
+// 1 iff neither the panic guard nor safe mode blocks kernel paths; 0 otherwise.
+int hub_guard_kernel_allowed(void);
+
 #ifdef __cplusplus
 }
 #endif

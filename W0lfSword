@@ -33,19 +33,10 @@ if [ "$#" -gt 0 ] && { [ "$1" = "version" ] || [ "$1" = "--version" ] || [ "$1" 
     exit 0
 fi
 
-# ── Sudo check ───────────────────────────────────────────────
-SUDO_NEEDED_COMMANDS="adderall nojailbreak setup usbliter8"
-SUDO_UNSAFE_COMMANDS="build deploy monitor log status targets doctor offsets"  # work fine without
+# Detect JSON mode before startup output. Commands check their privileges
+# when invoked.
 JSON_MODE=false
 for _a in "$@"; do [ "$_a" = "--json" ] && JSON_MODE=true; done
-if [ "$EUID" -ne 0 ] && ! $JSON_MODE; then
-    # raw escapes on purpose: this runs before the palette block loads
-    echo -e "\033[1;33m  ⚠  Not running as root\033[0m"
-    echo -e "\033[38;5;240m  Commands needing:\033[0m  \033[1;38;5;117m${SUDO_NEEDED_COMMANDS}\033[0m"
-    echo -e "\033[38;5;240m  Commands safe without:\033[0m  \033[38;5;153m${SUDO_UNSAFE_COMMANDS} mobilegestalt...\033[0m"
-    echo -e "\033[38;5;240m  Re-run with:\033[0m  \033[1;38;5;117msudo ./W0lfSword\033[0m"
-    echo ""
-fi
 
 # ── Session log ──────────────────────────────────────────────
 DATA_DIR="$PROJECT_DIR/.w0lfsword"
@@ -55,11 +46,12 @@ log_script() { echo "[$(date '+%H:%M:%S')] $*" >> "$SESSION_LOG"; }
 
 # ── Exit trap  -  restore terminal ─────────────────────────────
 cleanup() {
-    $JSON_MODE || {
-        tput cnorm 2>/dev/null || true
-        stty echo 2>/dev/null || true
-        echo -e "\033[?25h"
-    }
+    if ! $JSON_MODE; then
+        [ ! -t 0 ] || stty echo 2>/dev/null || true
+        if [ -t 1 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ]; then
+            tput cnorm 2>/dev/null || printf '\033[?25h'
+        fi
+    fi
     [ -n "${SSH_TUNNEL_PID:-}" ] && kill "$SSH_TUNNEL_PID" 2>/dev/null || true
     SSH_TUNNEL_PID="" ; SSH_TUNNEL_PORT=""
     stop_crash_monitor
@@ -223,7 +215,7 @@ retry() {
 #    § 28 BETA  -  History                               · legacy tag on menu command bodies (profiles/device/history/monitor/quick)
 #    § 29 BETA  -  Monitor                               · legacy tag on menu command bodies (profiles/device/history/monitor/quick)
 #    § 30 BETA  -  Quick (one-shot exploit)              · legacy tag on menu command bodies (profiles/device/history/monitor/quick)
-#    § 31 INTERACTIVE MENU                               · menu_body, shortcuts line, dispatch, handlers, run_menu
+#    § 31 INTERACTIVE MENU                               · menu_body, dispatch, handlers, run_menu
 #    § 32 ADDERALL  -  Fully Automated Exploit Deployment · fully automated exploit deployment
 #    § 33 NOJAILBREAK  -  USB-only Filza install + exploit, no jailbreak · USB-only Filza install + exploit, no jailbreak
 #    § 34 SAFETY COMMANDS                                · safe mode, crash monitor, crash log
@@ -263,7 +255,7 @@ C_STEEL=$C_DIM
 # table, so a command can no longer be half-wired (before this, the same
 # command was hand-written into six places and they drifted apart):
 #
-#   interactive menu rows + shortcuts line   menu_body()
+#   interactive menu keys                    menu_opt()
 #   `./W0lfSword commands` index             cmd_commands()
 #   explain's fallback "Available:" list     explain_text()
 #   menu key -> handler dispatch             menu_dispatch()
@@ -271,8 +263,8 @@ C_STEEL=$C_DIM
 #
 # Fields (pipe-separated, "-" = empty; no field may contain a pipe):
 #   name      canonical CLI name - main() must have a dispatch case for it
-#   slot      interactive menu key (1-9, 0, or a letter). MENU ONLY.
-#   shortcut  key in the menu's shortcuts line. BOTH surfaces.
+#   slot      interactive-only key (1-9, 0, or a letter).
+#   shortcut  short key on both surfaces.
 #   aliases   extra CLI names, comma-separated. BOTH surfaces.
 #   group     exploit | device | diagnostics | research | safety |
 #             catalog | housekeeping | meta
@@ -323,6 +315,9 @@ W0LF_COMMANDS=(
     "mobilegestalt|mg|mg|-|research|MobileGestalt|full MobileGestalt editing - set/unset/dump keys via Filza Arctic (26.0.1)|-|1|-"
     "sbtweak|sbt|sbt|-|research|SB Tweak|SpringBoard live tweaks - 5-icon dock via RemoteCall (26.0.1)|live|1|-"
     "experimental|ex|ex|exp|research|Experimental|unfinished exploits · novel chains (dev)|beta|1|-"
+    "airlift|-|-|-|research|-|AirLift PoC: AirTraffic Books-sync sandbox escape (iOS 27.0)|-|1|-"
+    "bl_sbx|-|-|-|research|-|bl_sbx host tool: itunesstored/bookassetd write-escape (17.4-18.7.4, 26.0-26.2b1)|-|1|-"
+    "tcc|-|-|-|research|-|TCC.db SQL tool + on-device tcc_escape module + Target Flag (integrity_flag) (Chain B / BB-007)|-|1|-"
     # ── safety & device control ───────────────────────────────────
     "safe|-|sf|-|safety|-|UI hooks only, no kernel writes (on/off)|-|1|-"
     "toggle|-|-|-|safety|-|enable/disable the tweak remotely|-|1|-"
@@ -339,13 +334,12 @@ W0LF_COMMANDS=(
     # ── meta (index + plumbing, no device work) ───────────────────
     "commands|-|cmds|-|meta|-|this command index (groups, aliases, menu keys)|-|1|-"
     "explain|-|x|-|meta|-|plain-English explanations of a command|-|0|-"
-    "help|-|-|h,?,-h,--help|meta|-|full command list with requirements|-|1|-"
+    "help|-|-|h,?,-h,--help|meta|-|usage and everyday commands|-|1|-"
     "version|-|-|--version,-V|meta|-|version + repo|-|0|-"
     "quit|-|q|exit|meta|-|leave the interactive menu|-|0|menu_cmd_quit"
 )
 
-# Render order + display titles for the interactive menu groups. Groups that
-# have no menu row simply never render (safety/catalog/housekeeping/meta).
+# Display titles for command index groups with a custom label.
 W0LF_GROUP_TITLES=(
     "exploit|exploit"
     "device|phone & data"
@@ -360,32 +354,6 @@ group_title() {
         [ "$g" = "$1" ] && { printf '%s' "$t"; return 0; }
     done
     printf '%s' "$1"
-}
-
-# Colored tag for a menu row (registry `tag` field). One place, so the menu
-# and the commands index always agree.
-tag_text() {
-    case "${1:-}" in
-        root)  printf '%s' "${C_AMB}[root]${NC}";;
-        crash) printf '%s' "${C_RED}[crashes phone]${NC}";;
-        live)  printf '%s' "${C_AMB}[live SB]${NC}";;
-        beta)  printf '%s' "${C_AMB}[beta]${NC}";;
-        *)     printf '%s' "";;
-    esac
-}
-
-# Every interactive key the menu accepts, one per line: the menu slot, the
-# shortcuts-line key and each CLI alias (deduped by the caller). Command names
-# are matched too (see menu_dispatch) but are not listed here - the full
-# name -> key mapping is what `commands` prints.
-registry_keys() {
-    local entry name slot shortcut aliases group label summary tag docs handler
-    for entry in "${W0LF_COMMANDS[@]}"; do
-        IFS='|' read -r name slot shortcut aliases group label summary tag docs handler <<< "$entry"
-        [ "$slot" = "-" ] || printf '%s\n' "$slot"
-        [ "$shortcut" = "-" ] || printf '%s\n' "$shortcut"
-        [ "$aliases" = "-" ] || printf '%s\n' "${aliases//,/ }"
-    done
 }
 
 # registry_key_list <name> <slot> <shortcut> <aliases>  -  deduped "key · key"
@@ -491,9 +459,25 @@ progress_bar() {
 # ── Menu layout helpers ───────────────────────────────────────
 menu_group() { printf "  ${C_DIM}${B}%s${NC}\n" "$1"; }
 menu_opt() {
-    local n="$1" name="$2" desc="$3" tag="${4:-}"
-    printf "  ${C_FROST}${B}%2s.${NC} ${C_FROST}%-18s${NC} ${C_DIM}%s${NC} " "$n" "$name" "$desc"
-    if [ -n "$tag" ]; then echo -e "$tag"; else echo ""; fi
+    local command="$1" label="$2" description="${3:-}"
+    local entry name slot shortcut key
+    for entry in "${W0LF_COMMANDS[@]}"; do
+        IFS='|' read -r name slot shortcut _ <<< "$entry"
+        [ "$name" = "$command" ] || continue
+        key="$name"
+        if [ "$slot" != "-" ]; then
+            key="$slot"
+        elif [ "$shortcut" != "-" ]; then
+            key="$shortcut"
+        fi
+        if [ -n "$description" ]; then
+            printf "  ${C_FROST}${B}%-9s${NC} %-15s %s\n" "$key" "$label" "$description"
+        else
+            printf "  ${C_FROST}${B}%-9s${NC} %s\n" "$key" "$label"
+        fi
+        return 0
+    done
+    return 1
 }
 
 # Even boxed banner: $1 = color, $2 = text, $3 = width (default 44).
@@ -648,7 +632,7 @@ config_schema() {
 animations|on|master toggle for all animations (loading screen, spinner, effects)
 anim_speed|normal|animation speed: fast | normal | slow
 show_wolf|menu|when the ascii wolf shows: menu (default, boot + menu) | loading (boot only) | never
-menu_compact|off|tighten the menu: fewer blank lines, no device block
+menu_compact|off|reduce spacing between menu groups
 device_scan|on|scan USB/WiFi devices on every menu draw (off = only saved device)
 color|on|color output (off = plain text, for logs / slow terminals)
 confirm_risky|on|ask before device-crashing PoCs (off = fire immediately)
@@ -1264,6 +1248,8 @@ select_best_chain() {
     if out=$(chain_candidate D usbliter8 "$ver" "$model"); then echo "$out"; return; fi
     # K5 B  -  userspace escape (→ C5.3 chain A): bad_query/MCM, the 26.x route
     if out=$(chain_candidate B bad_query "$ver" "$model"); then echo "$out"; return; fi
+    # worse_query (forcequitOS) — App Group Library/Caches symlink, 26.7–27.2
+    if out=$(chain_candidate B worse_query "$ver" "$model"); then echo "$out"; return; fi
 
     # Nothing applies. Explain why, most specific reason first: a blocked row
     # that matches this device anyway (closed kernel gate, MTE), then the
@@ -1320,6 +1306,8 @@ exploit_matrix() {
 17.0|26.0.1|A12+|darksword|DarkSword kernel R/W (pe_v1)|implemented|
 17.0|26.0.1|A18|darksword-v2|DarkSword kernel R/W (pe_v2)|implemented|
 26.0|26.6.1|*|bad_query|bad_query read-escape|implemented|
+26.7|27.2|*|worse_query|worse_query sandbox escape|implemented|needs App Group entitlement
+27.0|27.0|*|airlift|AirLift AirTraffic Books escape|research|macOS host PoC; upstream tested 27.0 (24A437)
 18.0|27.0b4|*|mcm|MCM container access (mha)|implemented|
 26.1|*|A12+|kernel-gate|kernel R/W closed|blocked|DarkSword patched in 26.1  -  userspace only
 16.0|16.9|A10+|kfd|kfd PUAF fallback|pending|port not done (ROADMAP K5.3)
@@ -1484,7 +1472,7 @@ ios_recommendations() {
     [ -n "$ios" ] || return 0
     if [ "$(version_sort_first "$ios" "26.1")" = "26.1" ]; then
         echo -e "  ${C_DIM}↳ iOS $ios: kernel exploit capped (DarkSword patched in 26.1)${NC}"
-        echo -e "  ${C_DIM}↳ still works: userspace container access (MCM), bad_query read-escape, safe mode${NC}"
+        echo -e "  ${C_DIM}↳ still works: userspace container access (MCM), bad_query read-escape, worse_query (App Group), safe mode${NC}"
         echo -e "  ${C_DIM}↳ try: mha / fuzz (hunt a new bug) / usbliter8 (tethered bootchain, any iOS)${NC}"
     elif [ "$(version_sort_first "$ios" "17.0")" = "17.0" ]; then
         echo -e "  ${C_DIM}↳ iOS $ios: full support  -  kernel exploit, sandbox escape, SSV writes, root${NC}"
@@ -1652,14 +1640,49 @@ cmd_panic() {
             ;;
         analyze)
             local f="${2:-}"
-            [ -z "$f" ] && { err "Usage: ./W0lfSword panic analyze <file.ips|panic.log>"; return 1; }
+            [ -z "$f" ] && { err "Usage: ./W0lfSword panic analyze <file.ips|panic.log> [--json] [--bundle <out.json>]"; return 1; }
             [ -f "$f" ] || { err "No such file: $f"; return 1; }
-            section "Analyzing $(basename "$f")"
-            echo ""
-            python3 "$PROJECT_DIR/scripts/panic_analyzer.py" "$f" || true
+            local bundle_out="" as_json=0
+            shift 2 || true
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json) as_json=1; shift ;;
+                    --bundle)
+                        bundle_out="${2:-}"
+                        [ -z "$bundle_out" ] && { err "--bundle requires an output path"; return 1; }
+                        shift 2
+                        ;;
+                    *) err "Unknown option for panic analyze: $1"; return 1 ;;
+                esac
+            done
+            if [ "$as_json" -eq 1 ]; then
+                python3 "$PROJECT_DIR/scripts/panic_analyzer.py" "$f" --json || true
+            else
+                section "Analyzing $(basename "$f")"
+                echo ""
+                python3 "$PROJECT_DIR/scripts/panic_analyzer.py" "$f" || true
+            fi
+            if [ -n "$bundle_out" ]; then
+                python3 "$PROJECT_DIR/scripts/panic_triage_bundle.py" "$f" --out "$bundle_out"
+            fi
+            ;;
+        bundle)
+            shift || true
+            local has_input=0 arg
+            for arg in "$@"; do
+                case "$arg" in
+                    -*) ;;
+                    *) has_input=1; break ;;
+                esac
+            done
+            if [ "$has_input" -eq 1 ]; then
+                python3 "$PROJECT_DIR/scripts/panic_triage_bundle.py" "$@"
+            else
+                python3 "$PROJECT_DIR/scripts/panic_triage_bundle.py" "$panics_dir" "$@"
+            fi
             ;;
         *)
-            err "Usage: panic list | fetch [ip] | usb [udid] | analyze <file>"
+            err "Usage: panic list | fetch [ip] | usb [udid] [--backend ...] [--bundle <out.json>] | analyze <file> [--json] [--bundle <out.json>] | bundle [path...] [--out <out.json>]"
             return 1
             ;;
     esac
@@ -2544,6 +2567,21 @@ cmd_clean() {
 }
 
 cmd_doctor() {
+    if $JSON_MODE || [ $# -gt 0 ]; then
+        local extra=()
+        if $JSON_MODE; then
+            extra+=(--json)
+        fi
+        local arg
+        for arg in "$@"; do
+            case "$arg" in
+                --compat) ;;
+                *) extra+=("$arg") ;;
+            esac
+        done
+        python3 "$PROJECT_DIR/scripts/doctor_report.py" "${extra[@]}"
+        return $?
+    fi
     show_header
     echo ""
     section "Toolchain"
@@ -2904,6 +2942,8 @@ cmd_exploits() {
     printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_AMB}%s${NC} (CVE-2026-43724)\n" "dyld slide OOB" "26.x?" "arm64e" "v5 slide-walk OOB R/W" "research"
     printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_AMB}%s${NC} (CVE-2026-28990)\n" "EXR ImageIO overflow" "≤26.4.2" "all" "int overflow → heap overflow" "research"
     printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_GRN}%s${NC}\n" "bad_query traversal" "26.0–26.6.1" "all" "containermanagerd path traversal" "implemented"
+    printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_GRN}%s${NC}\n" "worse_query escape" "26.7–27.2" "all" "App Group Library/Caches symlink" "implemented"
+    printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_AMB}%s${NC}\n" "AirLift Books sync" "27.0" "all" "AirTraffic symlink move" "research"
     printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_GRN}%s${NC}\n" "MCM container lease" "18–27b" "all" "MobileHouseArrest re-sign" "implemented"
     printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_AMB}%s${NC} (BB-038)\n" "ALAC decoder overflow" "17–27" "all" "audio heap overflow" "research"
     printf "  ${C_FROST}%-24s${NC} %-12s %-10s %-24s ${C_GRN}%s${NC} (BB-040)\n" "FontParser OOB write" "≤18.4.1" "arm64e" "font parsing" "LIVE on SE2"
@@ -2938,7 +2978,7 @@ cmd_chains() {
     section "Attack Chains (C5.3)"
     printf "  ${C_FROST}%-6s${NC} %-30s %-38s %s\n" "ID" "Chain" "Goal" "Versions"
     printf "  ${C_DIM}%s${NC}\n" "$(repeat_char '─' 96)"
-    printf "  ${C_FROST}%-6s${NC} %-30s %-38s ${C_GRN}%s${NC}\n" "A" "userspace read-escape" "other-app container exfiltration" "26.0–26.6.1"
+    printf "  ${C_FROST}%-6s${NC} %-30s %-38s ${C_GRN}%s${NC}\n" "A" "userspace read-escape" "other-app container exfiltration" "26.0–27.2"
     printf "  ${C_FROST}%-6s${NC} %-30s %-38s ${C_GRN}%s${NC}\n" "B" "kernel → TCC.db"        "persistent permission grant"  "17.0–26.0.1"
     printf "  ${C_FROST}%-6s${NC} %-30s %-38s ${C_AMB}%s${NC}\n" "C" "media RCE → escape"     "iMessage-style full chain"    "pre-18.4.1"
     printf "  ${C_FROST}%-6s${NC} %-30s %-38s ${C_AMB}%s${NC}\n" "D" "26.1+ kernel LPE"       "re-open the kernel gate"      "26.1–26.3"
@@ -2951,12 +2991,14 @@ cmd_chains() {
         a|A|1)
             cat <<'EOF'
 CHAIN A  -  userspace read-escape → other-app container exfiltration
-  Stage 1: bad_query containermanagerd traversal (26.0–26.6.1) or MCM
-           container lease (mha, 18–27b) → read/write another app's
-           container
+  Stage 1: bad_query containermanagerd traversal (26.0–26.6.1),
+           worse_query App Group symlink (26.7–27.2, needs an App Group
+           entitlement), or MCM container lease (mha, 18–27b) →
+           read/write another app's container
   Stage 2: harvest data (SMS.db, Keychain.sqlite3, app documents)
   Stage 3: exfil over the existing SSH/USB transport
-  Status: implemented (kexploit/bad_query_escape.m, mcm_bridge.m)
+  Status: implemented (kexploit/bad_query_escape.m,
+          worse_query_escape.m, mcm_bridge.m)
   Impact: cross-app data read without kernel  -  high-value on 26.1+
 EOF
             ;;
@@ -2965,8 +3007,12 @@ EOF
 CHAIN B  -  kernel R/W (≤26.0.1) → TCC.db modification → persistent grants
   Stage 1: DarkSword kernel R/W + sandbox escape (17.0–26.0.1)
   Stage 2: modify /var/mobile/Library/TCC/TCC.db (or tccd memory)
+           via in-tree kexploit/tcc_escape.{h,m} (access grant/revoke +
+           TCC Target Flag integrity_flag set/get/reset/capture)
   Stage 3: camera/mic/photos/location granted silently
-  Status: BB-007 research; TCC.db write path exists via SSV bypass
+  Status: in-tree module kexploit/tcc_escape.{h,m} + host SQL tool
+          scripts/tcc_sql.py (including TCC Target Flag / integrity_flag);
+          build/runtime wiring and owned-device validation still pending
   Impact: full TCC bypass  -  bounty up to $100k (C2.1)
 EOF
             ;;
@@ -3082,6 +3128,22 @@ EOF
 
 cmd_cve() {
     local filter="${1:-all}" catalog="$PROJECT_DIR/research/cve_catalog.tsv"
+    # REFRESH.3: advisory snapshot/search subcommands delegate to the offline
+    # apple-cve database tool; group filters below keep the TSV renderer.
+    case "$filter" in
+        search|module|itw|bugzilla|candidates|snapshot|summary|join|refresh)
+            local db_script="$PROJECT_DIR/scripts/apple_cve_db.py"
+            if [ ! -f "$db_script" ]; then
+                err "apple_cve_db.py missing"
+                hint "Expected at scripts/apple_cve_db.py  -  re-clone or restore the repo."
+                return 1
+            fi
+            local -a db_args=("$@")
+            if $JSON_MODE; then db_args+=(--json); fi
+            python3 "$db_script" "${db_args[@]}"
+            return $?
+            ;;
+    esac
     # AUD.4: the rows live in research/cve_catalog.tsv and are rendered from
     # there. They used to be repeated inside this function - and `all` was a
     # hand-kept shortlist of them, 14 rows behind the group filters, which is
@@ -3641,15 +3703,20 @@ mg_ssh_edit() {
 
     local td; td=$(mktemp -d /tmp/ws_mgssh.XXXXXX)
     scp_safe "root@$ip:${rpath}" "$td/cache.plist" || { err "scp pull failed"; rm -rf "$td"; return 1; }
-    # rolling backup on the device, first pull of the day only
-    ssh_safe "root@$ip" "cp '$rpath' '$rpath.mg-backup'" >/dev/null 2>&1
+    # preserve the true original once; keep a pre-edit rolling backup too
+    if ! ssh_safe "root@$ip" "if [ ! -f '$rpath.mg-original' ]; then cp '$rpath' '$rpath.mg-original' || exit 1; fi; cp '$rpath' '$rpath.mg-backup' || exit 1" >/dev/null 2>&1; then
+        err "backup failed - cache NOT modified"
+        rm -rf "$td"; return 1
+    fi
 
     python3 - "$td/cache.plist" "$op" "$name" "$value" "$typ" <<'PY' || { err "edit failed (bad key/value?)"; rm -rf "$td"; return 1; }
 import json, plistlib, sys
 path, op, name, value, typ = sys.argv[1:6]
+# Mirrors mobilegestalt/mg_catalog.c: names/aliases are case-insensitive,
+# raw base64 keys are case-sensitive, and nested artwork keys use a subkey.
 cat = {
- "dynamic-island": "YlEtTtHlNesRBMal1CqRaA", "always-on-display": "2OOJf1VhaM7NxfRok3HbWQ",
- "always-on-time": "j8/Omm6s1lsmTDFsXjsBfA", "aod-vibrancy": "ykpu7qyhqFweVMKtxNylWA",
+ "dynamic-island": "YlEtTtHlNesRBMal1CqRaA", "always-on-time": "j8/Omm6s1lsmTDFsXjsBfA",
+ "always-on-display": "2OOJf1VhaM7NxfRok3HbWQ", "aod-vibrancy": "ykpu7qyhqFweVMKtxNylWA",
  "charge-limit-80": "37NVydb//GP/GrhuTN+exg", "boot-chime": "QHxt+hGLaBPbQJbXiUJX3w",
  "apple-pencil": "yhHcB0iH0d1XzPO/CFd3ow", "tap-to-wake": "yZf3GTRMGTuwSV/lD7Cagw",
  "camera-button": "CwvKxM2cEogD3p+HYgaW0Q", "action-button": "cT44WE1EohiwRzhsZ8xEsw",
@@ -3658,18 +3725,47 @@ cat = {
  "generative-models": "A62OafQ85EJAiiqKn4agtg", "research-fuse": "XYlJKKkj2hztRP1NWWnhlw",
  "region-code": "h63QSdBCiT/z0WU6rdQv6Q", "product-type": "h9jDsbgj7xIVeIQ8S3/X3Q",
  "device-class": "+3Uf0Pm5F8Xy7Onyvko0vA", "thinning-product": "0+nc/Udy4WNG8S+Q7a/s1A",
- "artwork-subtype": "oPeik/9e8lQWMszEjbPzng",
+ "liquid-glass-lpm": "SAGvsp6O6kAQ4fEfDJpC4Q", "region-info": "zHeENZu+wbg7PUprwNwBWg",
+ "has-internal-bundle": "Oji6HRoPi7rH7HPdWVakuw", "stage-manager": "qeaj75wk3HF4DwQ8qbIi7g",
+ "medusa-floating": "mG0AnH/Vy1veoqoLRAIgTA", "medusa-overlay": "UCG5MkVahJxG1YULbbd5Bg",
+ "medusa-pinned": "ZYqko/XM5zD3XBfN5RmaXA", "medusa-pip": "nVh/gwNpy7Jv1NOk00CMrw",
+ "ipad-uikit": "uKc7FPnEO++lVhHWHFlGbQ", "ipad-apps": "9MZ5AdH43csAUajl/dU+IQ",
+ "graphics-performance-tier": "oOV1jhJbdV3AddkcCg0AEA",
+ "region-sysconfig": "yK+xavymRGZ3xWc1tb8XDg", "device-class-number": "mtrAoWJ3gsq+I90ZnQ0vQw",
+ "artwork-subtype": "oPeik/9e8lQWMszEjbPzng", "device-name": "oPeik/9e8lQWMszEjbPzng",
+}
+aliases = {
+ "internal-storage": "internal-build", "internal-features": "internal-install",
+ "region": "region-code", "thinning-product-type": "thinning-product",
+ "ipados-apps": "ipad-apps", "allow-ipados-apps": "ipad-apps", "ipad-app-install": "ipad-apps",
+ "camera-control-tier": "graphics-performance-tier",
+ "apple-graphics-performance-tier": "graphics-performance-tier",
+ "region-info-from-sysconfig": "region-sysconfig",
+ "device-class-num": "device-class-number", "trollpad-device-class": "device-class-number",
+ "trollpad": "device-class-number", "ipad-uikit-device-class": "device-class-number",
+ "custom-device-name": "device-name", "device-model-name": "device-name",
+ "artwork-device-product-description": "device-name", "artwork-device-name": "device-name",
+}
+art_subkeys = {
+ "artwork-subtype": "ArtworkDeviceSubType",
+ "device-name": "ArtworkDeviceProductDescription",
 }
 def b64(s): return "".join(ch for ch in s if ch.isalnum() or ch in "+/=-_")
+canonical = aliases.get(name.strip().lower(), name.strip().lower())
 if op in ("set", "unset", "get"):
-    key = cat.get(name, name)          # catalog name or raw base64 key
+    key = cat.get(canonical, name)      # catalog name/alias or raw base64 key
     assert key and len(key) <= 128 and key == b64(key), "bad gestalt key"
+else:
+    key = None
+art_sub = art_subkeys.get(canonical)
+if art_sub is None and key == "oPeik/9e8lQWMszEjbPzng":
+    art_sub = "ArtworkDeviceSubType"    # raw ArtworkTraits key = legacy artwork-subtype
+is_art = art_sub is not None
 with open(path, "rb") as f:
     d = plistlib.load(f)
 extra = d.setdefault("CacheExtra", {})
-is_art = name in ("artwork-subtype", "oPeik/9e8lQWMszEjbPzng")
 if op == "get":
-    val = (extra.get(key) or {}).get("ArtworkDeviceSubType") if is_art else extra.get(key)
+    val = (extra.get(key) or {}).get(art_sub) if is_art else extra.get(key)
     print(json.dumps({"ok": True, "found": val is not None, "value": val}, default=str))
     sys.exit(0)
 elif op == "set":
@@ -3680,13 +3776,13 @@ elif op == "set":
         except ValueError: v = value
     if is_art:
         a = extra.setdefault(key, {})
-        a["ArtworkDeviceSubType"] = v
+        a[art_sub] = v
     else:
         extra[key] = v
 elif op == "unset":
     if is_art:
         a = extra.get(key)
-        if isinstance(a, dict): a.pop("ArtworkDeviceSubType", None)
+        if isinstance(a, dict): a.pop(art_sub, None)
     else:
         extra.pop(key, None)
 elif op == "dump":
@@ -3761,7 +3857,14 @@ cmd_mobilegestalt() {
             printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "medusa-pip" "nVh/gwNpy7Jv1NOk00CMrw" "MedusaPIP (iPadOS)"
             printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "ipad-uikit" "uKc7FPnEO++lVhHWHFlGbQ" "iPad UI idiom (TrollPad family)"
             printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "artwork-subtype" "oPeik/9e8lQWMszEjbPzng" "ArtworkTraits.ArtworkDeviceSubType (nested int)"
+            printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "thinning-product" "0+nc/Udy4WNG8S+Q7a/s1A" "ThinningProductType (string)"
+            printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "ipad-apps" "9MZ5AdH43csAUajl/dU+IQ" "Allow iPadOS apps (int array [1,2])"
+            printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "graphics-performance-tier" "oOV1jhJbdV3AddkcCg0AEA" "apple-graphics-performance-tier (int)"
+            printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "region-sysconfig" "yK+xavymRGZ3xWc1tb8XDg" "RegionInfoFromSysconfig (string)"
+            printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "device-class-number" "mtrAoWJ3gsq+I90ZnQ0vQw" "DeviceClassNumber in CacheData (1=iPhone,3=iPad)"
+            printf "  ${C_FROST}%-22s${NC} %-34s %s\n" "device-name" "oPeik/9e8lQWMszEjbPzng" "ArtworkTraits.ArtworkDeviceProductDescription (nested string)"
             echo ""
+            echo -e "  ${C_DIM}CacheData keys (internal-build, internal-install, has-internal-bundle, device-class-number): use get-cachedata/set-cachedata.${NC}"
             echo -e "  ${C_DIM}Any raw base64 gestalt key also works directly: set '<key>' <value>.${NC}"
             return 0;;
 
@@ -3810,6 +3913,35 @@ cmd_mobilegestalt() {
                 ok "respringing..."
                 mg_roundtrip "respring" "" "\x00" "" 0 >/dev/null
             fi;;
+
+        get-cachedata)
+            [ -z "${1:-}" ] && { err "usage: mobilegestalt get-cachedata <name|key>"; return 1; }
+            if [ "$mode" = "ssh" ]; then
+                err "get-cachedata is USB-only (needs libMobileGestalt on the device)"; return 1
+            fi
+            result=$(mg_roundtrip "get-cachedata" "$1" "\x00" "" 0) || return 1
+            echo "$result" | python3 -m json.tool 2>/dev/null || echo "$result";;
+
+        set-cachedata)
+            [ -z "${1:-}" ] || [ -z "${2:-}" ] && { err "usage: mobilegestalt set-cachedata <name|key> <int> [--respring]"; return 1; }
+            confirm "Write this MobileGestalt CacheData slot? Wrong values can cause bootloops. Continue?" || return 1
+            if [ "$mode" = "ssh" ]; then
+                err "set-cachedata is USB-only (needs libMobileGestalt on the device)"; return 1
+            fi
+            result=$(mg_roundtrip "set-cachedata" "$1" "$2" int 0) || return 1
+            echo "$result" | python3 -m json.tool 2>/dev/null || echo "$result"
+            if $respring && echo "$result" | grep -q '"ok": true'; then
+                ok "respringing..."
+                mg_roundtrip "respring" "" "\x00" "" 0 >/dev/null
+            fi;;
+
+        reset)
+            confirm "Delete the MobileGestalt cache plist (requires reboot; revert other gestalt tools first)? Continue?" || return 1
+            if [ "$mode" = "ssh" ]; then
+                err "reset is USB-only; over SSH remove the cache plist manually"; return 1
+            fi
+            result=$(mg_roundtrip "reset" "" "\x00" "" 0) || return 1
+            echo "$result" | python3 -m json.tool 2>/dev/null || echo "$result";;
 
         apply)
             local f="${1:-}"
@@ -3884,10 +4016,20 @@ PY
                 if [ -z "$rp2" ]; then
                     err "no gestalt cache on $ssh_ip"; return 1
                 fi
-                if scp_safe "root@$ssh_ip:${rp2}.mg-backup" "$outb"; then
-                    ok "backup saved: $outb"
+                local rsrc="" rlabel=""
+                if ssh_safe "root@$ssh_ip" "[ -f '${rp2}.mg-original' ]" >/dev/null 2>&1; then
+                    rsrc="${rp2}.mg-original"; rlabel=".mg-original"
+                elif ssh_safe "root@$ssh_ip" "[ -f '${rp2}.mg-backup' ]" >/dev/null 2>&1; then
+                    rsrc="${rp2}.mg-backup"; rlabel=".mg-backup rolling backup"
                 else
-                    err "no .mg-backup on device yet - run a set/unset first"
+                    err "no .mg-original or .mg-backup on device yet - run a set/unset first"
+                    return 1
+                fi
+                if scp_safe "root@$ssh_ip:${rsrc}" "$outb"; then
+                    ok "backup saved ($rlabel): $outb"
+                else
+                    err "backup pull failed ($rlabel)"
+                    return 1
                 fi
                 return 0
             fi
@@ -3903,10 +4045,20 @@ PY
                 if [ -z "$rp3" ]; then
                     err "no gestalt cache on $ssh_ip"; return 1
                 fi
-                if ssh_safe "root@$ssh_ip" "cp '$rp3.mg-backup' '$rp3' && chown mobile:mobile '$rp3' && chmod 644 '$rp3'" >/dev/null 2>&1; then
-                    ok "restored"
+                local rsrc3="" rlabel3=""
+                if ssh_safe "root@$ssh_ip" "[ -f '${rp3}.mg-original' ]" >/dev/null 2>&1; then
+                    rsrc3="${rp3}.mg-original"; rlabel3=".mg-original"
+                elif ssh_safe "root@$ssh_ip" "[ -f '${rp3}.mg-backup' ]" >/dev/null 2>&1; then
+                    rsrc3="${rp3}.mg-backup"; rlabel3=".mg-backup"
                 else
-                    err "restore failed (no .mg-backup?)"
+                    err "restore failed: no .mg-original or .mg-backup on device"
+                    return 1
+                fi
+                if ssh_safe "root@$ssh_ip" "cp '$rsrc3' '$rp3' && chown mobile:mobile '$rp3' && chmod 644 '$rp3'" >/dev/null 2>&1; then
+                    ok "restored from $rlabel3"
+                else
+                    err "restore failed: could not copy $rlabel3 back or restore ownership/mode"
+                    return 1
                 fi
                 echo -e "  ${C_DIM}respring or reboot to apply${NC}"
                 return 0
@@ -4000,8 +4152,11 @@ else:
             echo "  unset <name|key>           remove one key  [--respring]"
             echo "  apply <batch.json>         apply {\"ops\":[{set|unset}...]}  [--respring]"
             echo "  dump                       full CacheExtra as JSON"
-            echo "  backup [file]              pull the device's rolling backup"
-            echo "  restore                    revert to the device's last backup"
+            echo "  get-cachedata <name|key>   read a CacheData slot (USB)"
+            echo "  set-cachedata <name|key> <int>  write a CacheData slot (USB) [--respring]"
+            echo "  backup [file]              pull backup (USB: rolling; SSH: .mg-original then .mg-backup)"
+            echo "  restore                    restore backup (USB: Original; SSH: .mg-original then .mg-backup)"
+            echo "  reset                      delete the cache plist (reboot required)"
             echo "  respring                   kill backboardd"
             echo "  fs ls <path>               list a dir through the escaped app (usb)"
             echo "  fs rm <path> [--recursive] delete icon-cache paths (usb, whitelisted)"
@@ -4360,6 +4515,40 @@ EOF
 
     stage "2/2" "Re-signing $ipa as com.apple.mobile.MobileHouseArrest..."
     bash "$PROJECT_DIR/scripts/re-sign_mha.sh" "$ipa" "$dylib" "$out"
+}
+
+# AirLift host PoC (0xjohnnydev/airlift, MIT) — ZIP/Books.plist generation is
+# cross-platform; the device run uses the macOS helper in pocs/airlift/host.m.
+cmd_airlift() {
+    local script="$PROJECT_DIR/scripts/airlift_poc.py"
+    if [ ! -f "$script" ]; then
+        err "airlift_poc.py missing"
+        hint "Expected at scripts/airlift_poc.py  -  re-clone or restore the repo."
+        return 1
+    fi
+    python3 "$script" "$@"
+}
+
+# bl_sbx host tool (fresh implementation; 17.4-18.7.4, 26.0-26.2b1).
+cmd_bl_sbx() {
+    local script="$PROJECT_DIR/scripts/bl_sbx_chain.py"
+    if [ ! -f "$script" ]; then
+        err "bl_sbx_chain.py missing"
+        hint "Expected at scripts/bl_sbx_chain.py  -  re-clone or restore the repo."
+        return 1
+    fi
+    python3 "$script" "$@"
+}
+
+# TCC.db host SQL tool + on-device tcc_escape module (Chain B / BB-007).
+cmd_tcc() {
+    local script="$PROJECT_DIR/scripts/tcc_sql.py"
+    if [ ! -f "$script" ]; then
+        err "tcc_sql.py missing"
+        hint "Expected at scripts/tcc_sql.py  -  re-clone or restore the repo."
+        return 1
+    fi
+    python3 "$script" "$@"
 }
 
 cmd_tweaks() {
@@ -4962,99 +5151,58 @@ EOF
 #  § 31 INTERACTIVE MENU
 # ═══════════════════════════════════════════════════════════════
 
-# emits the menu content (header, devices, groups, shortcuts); the
+# emits the menu content (header, devices, and everyday actions); the
 # prompt line is printed by draw_menu so it never goes through the
 # scramble reveal
 menu_body() {
-    show_header
-    echo ""
+    printf "  ${C_FROST}${B}W0lfSword${NC} ${C_DIM}v%s${NC}\n" "$VERSION"
+    first_run_wizard
 
-    # ── Sudo status banner ────────────────────────────────────
-    if [ "$EUID" -ne 0 ]; then
-        echo -e "  ${C_AMB}${B}⚠  NOT running as root${NC}  ${C_DIM}- adderall / nojailbreak / setup / usbliter8 need sudo, all other commands work fine${NC}"
-        echo -e "  ${C_DIM}  Re-run: ${C_FROST}sudo ./W0lfSword${NC}"
-        echo ""
-    else
-        echo -e "  ${C_DIM}  Running as root - all commands available${NC}"
-        echo ""
-    fi
-
-    # Scan and display all devices (config device_scan=off shows saved device only)
+    printf '\n'
+    menu_group "Devices"
     if [ "$CFG_DEVICE_SCAN" = "on" ]; then
         scan_devices
     else
         DEV_USB=(); DEV_WIFI=(); DEV_COUNT=0
     fi
+    local device name ios model mark ip state
     if [ "$DEV_COUNT" -gt 0 ]; then
-        echo -e "  ${C_STEEL}${B}── devices (${DEV_COUNT}) ──${NC}"
-        for u in "${DEV_USB[@]}"; do
-            IFS='|' read -r uuid name ios model <<< "$u"
-            echo -e "  ${C_GRN}⬤ USB${NC}  ${C_EYE}${name}${NC}  ${C_DIM}iOS ${ios}  ${model}${NC}"
-            ios_recommendations "$ios"
+        for device in "${DEV_USB[@]}"; do
+            IFS='|' read -r _ name ios model <<< "$device"
+            printf "    ${C_FROST}USB${NC}  %s  (iOS %s, %s)\n" "$name" "$ios" "$model"
         done
-        for w in "${DEV_WIFI[@]}"; do
-            IFS='|' read -r mark ip dname st <<< "$w"
-            local icon="${C_AMB}⬤ WiFi${NC}"; [[ "$st" == *"online"* ]] && icon="${C_GRN}⬤ WiFi${NC}"
-            echo -e "  $icon  ${C_EYE}${dname}${NC}  ${C_DIM}${ip}${NC}  $st"
+        for device in "${DEV_WIFI[@]}"; do
+            IFS='|' read -r mark ip name state <<< "$device"
+            printf "  %s ${C_FROST}Wi-Fi${NC}  %s (%s)  %b\n" "$mark" "$name" "$ip" "$state"
         done
     else
-        local ip; ip=$(get_device_ip)
+        ip=$(get_device_ip)
         if [ -n "$ip" ]; then
-            local st; ping_check "$ip" && st="${C_GRN}online${NC}" || st="${C_AMB}offline${NC}"
-            echo -e "  ${C_GREY}device:${NC}  ${C_EYE}${ip}${NC}  $st"
+            ping_check "$ip" && state="${C_GRN}online${NC}" || state="${C_DIM}offline${NC}"
+            printf "    Saved device %s  %b\n" "$ip" "$state"
+        elif [ "$CFG_DEVICE_SCAN" = "off" ]; then
+            printf '    Scan off. No saved device.\n'
         else
-            echo -e "  ${C_GREY}device:${NC}  ${C_DIM}none  -  connect USB or use 'device add <ip>'${NC}"
+            printf '    No connected or saved devices.\n'
         fi
     fi
-    echo ""
+    menu_opt device "Device manager" "List or switch devices"
 
-    # Menu rows come straight from W0LF_COMMANDS (group order + registry
-    # order), so adding a command to the table is all it takes to render it.
-    local g entry name slot shortcut aliases group label summary tag docs handler rows
-    for g in exploit device diagnostics research; do
-        rows=0
-        for entry in "${W0LF_COMMANDS[@]}"; do
-            IFS='|' read -r name slot shortcut aliases group label summary tag docs handler <<< "$entry"
-            [ "$group" = "$g" ] || continue
-            case "$slot" in ""|-) continue;; esac
-            if [ "$rows" -eq 0 ]; then menu_group "$(group_title "$g")"; fi
-            menu_opt "$slot" "$label" "$summary" "$(tag_text "$tag")"
-            rows=$((rows + 1))
-        done
-        if [ "$rows" -gt 0 ] && [ "$CFG_MENU_COMPACT" != "on" ]; then echo ""; fi
-    done
+    [ "$CFG_MENU_COMPACT" = "on" ] || printf '\n'
+    menu_group "Diagnostics"
+    menu_opt doctor "Host tools" "Check local dependencies"
+    menu_opt log "Device log" "View recent log lines"
+    menu_opt panic "Panic reports" "List saved reports"
 
-    echo -e "  ${C_GREY}── shortcuts ──────────────────────────────────────────────────────${NC}"
-    menu_shortcuts_line
-    echo -e "  ${C_DIM}  ${C_AMB}[root]${C_DIM} = needs sudo (adderall, setup, usbliter8) · ${C_RED}[crashes phone]${C_DIM} = research PoCs, device reboots${NC}"
-    echo -e "  ${C_DIM}  ${C_FROST}commands${C_DIM} = full index (groups · aliases · menu keys)${NC}"
-    echo ""
-}
+    [ "$CFG_MENU_COMPACT" = "on" ] || printf '\n'
+    menu_group "Workspace"
+    menu_opt diff "Local diff" "Review uncommitted changes"
+    menu_opt config "Settings" "View menu preferences"
 
-# Shortcuts line - generated from the registry's `shortcut` field, so it can
-# never advertise a key run_menu does not accept (the old hand-typed line
-# listed sf/n/o/sbt/ex and four of those were not even wired). Wraps on
-# VISIBLE width: the ANSI bytes around each key are not counted.
-menu_shortcuts_line() {
-    local max=108 entry name slot shortcut aliases group label summary tag docs handler
-    local indent="               " w=2 item
-    # NOTE: every color goes in the printf FORMAT, never in a %s argument -
-    # the palette vars are literal "\033[.." backslash strings, so passing one
-    # through %s prints the raw escape as text (and wrapping must count VISIBLE
-    # width, not the bytes of those escapes).
-    printf "  "
-    for entry in "${W0LF_COMMANDS[@]}"; do
-        IFS='|' read -r name slot shortcut aliases group label summary tag docs handler <<< "$entry"
-        case "$shortcut" in ""|-) continue;; esac
-        item=$(( ${#shortcut} + 1 + ${#name} + 2 ))
-        if [ $(( w + item )) -gt "$max" ]; then
-            printf "\n%s" "$indent"
-            w=${#indent}
-        fi
-        printf "${C_FROST}%s${NC} %s  " "$shortcut" "$name"
-        w=$(( w + item ))
-    done
-    printf "\n"
+    [ "$CFG_MENU_COMPACT" = "on" ] || printf '\n'
+    menu_opt commands "Full command index"
+    menu_opt quit "Quit"
+    printf '\n'
 }
 
 draw_menu() {
@@ -5082,62 +5230,19 @@ draw_menu() {
     echo -ne "  ${C_FROST}${B}${CFG_PROMPT}${NC} "
 }
 
-# ── First-run guided wizard (K2.4) ────────────────────────────
+# ── First-run welcome (K2.4) ──────────────────────────────────
 first_run_wizard() {
     [ -f "$DATA_DIR/.has_run" ] && return 0
-    echo ""
-    echo -e "  ${C_GRN}${B}Welcome to W0lfSword!${NC}"
-    echo ""
-    disclaimer <<EOF
-Before anything else, know this:
-$FILZA_NOTE
-$JAILBREAK_NOTE
-$PERSIST_NOTE
-EOF
-    echo -e "  ${C_AMB}${B}── First-time setup wizard (3 steps) ──${NC}"
-    echo ""
-
-    stage "1/3" "Checking build tools (on this computer)..."
     local missing=""
-    check_theos || missing="$missing THEOS"
+    check_theos || missing="$missing Theos"
     command -v clang &>/dev/null || missing="$missing clang"
     command -v dpkg-deb &>/dev/null || missing="$missing dpkg"
     command -v ssh &>/dev/null || missing="$missing ssh"
+    printf '  Welcome. Choose a key or type a command name.\n'
     if [ -n "$missing" ]; then
-        warn "Missing:$missing"
-        hint "Fix: run 'sudo ./W0lfSword setup'  -  it installs everything for your OS."
-        if [ "$EUID" -ne 0 ]; then
-            hint "You're not running as root right now  -  exit and re-run with sudo."
-        elif confirm "Run setup now?"; then
-            cmd_setup
-        fi
-    else
-        ok "All build tools present"
+        printf "  ${C_AMB}Missing host tools${NC} %s\n" "${missing# }"
+        printf "  Run ${C_FROST}doctor${NC} for details.\n"
     fi
-    echo ""
-
-    stage "2/3" "Looking for a connected phone..."
-    local usb_uuid=""
-    if command -v idevice_id &>/dev/null; then
-        usb_uuid=$(idevice_id -l 2>/dev/null | head -1 || echo "")
-    fi
-    local wip; wip=$(get_device_ip)
-    if [ -n "$usb_uuid" ]; then
-        ok "iPhone detected over USB"
-    elif [ -n "$wip" ]; then
-        ok "Saved device: $wip"
-    else
-        warn "No phone found yet"
-        hint "Connect the phone via USB, or use 'device add <ip>' for WiFi/SSH."
-        hint "The phone needs OpenSSH (Sileo/Cydia) and Filza already installed."
-    fi
-    echo ""
-
-    stage "3/3" "Recommended first deployment..."
-    echo -e "  ${C_DIM}  Try SAFE MODE first: installs everything, skips the kernel exploit.${NC}"
-    echo -e "  ${C_DIM}  If that works, run the real thing with ${C_FROST}a${NC} (adderall).${NC}"
-    echo -e "  ${C_DIM}  Tip: type ${C_FROST}explain adderall${NC} any time for plain-English details.${NC}"
-    echo ""
     touch "$DATA_DIR/.has_run"
 }
 
@@ -5193,14 +5298,13 @@ menu_cmd_quit() {
 }
 
 # menu_dispatch <key>  -  resolve an interactive key through the registry.
-# Accepts the menu slot, the shortcuts-line key, a CLI alias or the full
+# Accepts the menu slot, the shared shortcut, a CLI alias or the full
 # command name (case-insensitive, so `B` and `CLEAN` work). This is the ONLY
 # place a key turns into a command, so the menu cannot accept a key the
 # registry does not list.
 menu_dispatch() {
     local raw="${1:-}"
     local choice; choice=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
-    [ -n "$choice" ] || { echo -e "  ${C_RED}Unknown:${NC} ${C_DIM}(empty)${NC}"; echo -e "  ${C_DIM}type ${C_FROST}commands${C_DIM} for the index, ${C_FROST}help${C_DIM} for usage${NC}"; return 1; }
     local entry name slot shortcut aliases group label summary tag docs handler a
     for entry in "${W0LF_COMMANDS[@]}"; do
         IFS='|' read -r name slot shortcut aliases group label summary tag docs handler <<< "$entry"
@@ -5220,16 +5324,14 @@ menu_dispatch() {
         "$handler" || true
         return 0
     done
-    echo -e "  ${C_RED}Unknown:${NC} '$raw'"
-    echo -e "  ${C_DIM}type ${C_FROST}commands${C_DIM} for the index (names + keys), ${C_FROST}help${C_DIM} for usage${NC}"
-    printf "  ${C_DIM}keys: %s${NC}\n" "$(registry_keys | sort -u | tr '\n' ' ')"
+    printf "  ${C_RED}Unknown command${NC} %s\n" "${raw:-(empty)}"
+    printf "  Type ${C_FROST}commands${NC} for the index.\n"
     return 1
 }
 
 run_menu() {
     FIRST_DRAW=true
     show_loading
-    first_run_wizard
     # J8.2/J8.3  -  session continuity: a saved `default` profile and the last
     # :verbose toggle are applied on entry, so the menu starts in the state the
     # user left it in instead of resetting to defaults every launch.
@@ -5342,11 +5444,21 @@ cmd_adderall() {
     local USB_ONLY=false
     local FORCE_JB=false
     local TEST_MODE=false
-    local args_clean=()
+    local a
     for a in "$@"; do
-        case "$a" in --safe|--safe-mode) SAFE_MODE=true;; --usb|--USB) USB_ONLY=true;; --force-jb) FORCE_JB=true;; --test) TEST_MODE=true;; *) args_clean+=("$a");; esac
+        case "$a" in
+            -h|--help) explain_text adderall; return 0;;
+            --safe|--safe-mode) SAFE_MODE=true;;
+            --usb|--USB) USB_ONLY=true;;
+            --force-jb) FORCE_JB=true;;
+            --test) TEST_MODE=true;;
+            *) err "Unknown Adderall argument: $a"; hint "Run './W0lfSword adderall --help'."; return 2;;
+        esac
     done
-    set -- "${args_clean[@]}"
+    if $SAFE_MODE && { $FORCE_JB || $TEST_MODE; }; then
+        err "--safe cannot be combined with --force-jb or --test."
+        return 2
+    fi
     # --force-jb: compile the helper-mode bypass in (W0LF_FORCE_EXPLOIT_JB)
     # for JB test beds where the flag file can't be dropped (AFC writes are
     # denied on some 18.x installs). The Makefile picks it up for both the
@@ -5374,17 +5486,19 @@ cmd_adderall() {
         echo -e "  ${C_AMB}--test: safety ladder compiled in (readonly default) — switch on-device via Documents/w0lf_test_mode${NC}"
     fi
     echo ""
-    echo -e "  ${C_DIM}Fully automated: install missing tools, find your phone, pair it, check the${NC}"
-    echo -e "  ${C_DIM}USB cable, verify offsets, build, deploy, and confirm the exploit${NC}"
+    local deploy_summary="It installs the package, restarts Filza, and checks whether the sandbox escape succeeded."
+    if $SAFE_MODE; then
+        deploy_summary="It verifies the safe-mode flag, installs the package, and requests a Filza restart."
+    fi
+    echo -e "  ${C_DIM}Check dependencies, find the phone, build the package, and deploy it.${NC}"
     echo -e "  ${C_DIM}Run with --yes to skip the remaining prompts, -vv for extreme verbosity${NC}"
     echo ""
     disclaimer <<EOF
 What this does, step by step: installs any missing build tools on this
 computer (clang, dpkg, THEOS, libimobiledevice  -  no questions asked), finds
 your phone over USB or WiFi, pairs it (tap TRUST on the phone when asked),
-tests that the USB cable is reliable, compiles the tweak, installs it on the
-phone, restarts Filza, then waits and checks whether the exploit escaped
-the sandbox.
+tests that the USB cable is reliable, and compiles the tweak.
+$deploy_summary
 $FILZA_NOTE
 $JAILBREAK_NOTE
 $PERSIST_NOTE
@@ -5745,8 +5859,7 @@ EOF
     # DarkSword itself is capped: patched in iOS 26.1 (CVE-2025-43520).
     if [ "$(version_sort_first "$IOS_VER" "26.1")" = "26.1" ]; then
         echo -e "  ${C_AMB}⚠${NC} DarkSword kernel exploit is capped at iOS 26.0.1  -  patched in 26.1"
-        echo -e "  ${C_DIM}On iOS 26.1+ the kernel stage will refuse to run; safe mode and the"
-        echo -e "  ${C_DIM}userspace container access (MCM) still work. See SandboxEscape.md.${NC}"
+        echo -e "  ${C_DIM}On iOS 26.1+ the kernel stage will refuse to run.${NC}"
     fi
 
     if [ -z "$highest_th" ]; then
@@ -5884,16 +5997,25 @@ EOF
 
     stage "1/5" "Building... (on this computer)"
     check_theos || { err "THEOS not set"; hint "Install it with: sudo ./W0lfSword setup (then doctor to verify)"; return 1; }
-    local build_out
+    local build_out ec
     if $DEBUG; then
         build_out=$(make package 2>&1)
+        ec=$?
         echo "$build_out" | tail -15
     else
         make package >/dev/null 2>&1
+        ec=$?
     fi
-    local ec=$?
+    if [ "$ec" -ne 0 ]; then
+        err "Build failed (exit $ec)"
+        hint "Run './W0lfSword doctor' to check dependencies, or retry with -vv to see build output."
+        return 1
+    fi
     local deb; deb=$(find_deb)
-    [ $ec -ne 0 ] || [ -z "$deb" ] && { err "Build failed"; hint "Run './W0lfSword doctor' to see which tool is missing  -  it's almost always THEOS or the iOS SDK."; $VERBOSE && echo "$build_out" | tail -5; return 1; }
+    if [ -z "$deb" ]; then
+        err "Build finished but no .deb was found."
+        return 1
+    fi
     ok "Built $(basename "$deb") ($(du -h "$deb" | cut -f1))"
 
     # Ensure we have a deploy target
@@ -5906,7 +6028,11 @@ EOF
     stage "2/5" "Deploying to $IP... (phone)"
     if $SAFE_MODE; then
         info "Safe mode: setting flag before deploy"
-        ssh_safe "root@$IP" "touch /var/mobile/Documents/.filza_safe_mode" 2>/dev/null
+        if ! ssh_safe "root@$IP" "touch /var/mobile/Documents/.filza_safe_mode && test -f /var/mobile/Documents/.filza_safe_mode"; then
+            err "Could not set and verify the safe-mode flag. Deployment stopped before copying the package."
+            hint "Check OpenSSH access and permissions on /var/mobile/Documents."
+            return 1
+        fi
     fi
     local rp; rp="/tmp/$(basename "$deb")"
     scp_safe "$deb" "root@$IP:$rp" >/dev/null 2>&1 || { err "SCP failed"; hint "Is the phone on the same WiFi? Is OpenSSH installed and running?"; return 1; }
@@ -5935,21 +6061,19 @@ EOF
     local filza_bin=""
     [ -n "$FILZA_CHECK" ] && filza_bin="$(echo "$FILZA_CHECK" | head -1)/Filza"
     ssh_safe "root@$IP" "uiopen '$TARGET_BUNDLE' 2>/dev/null; sleep 2; ps ax -o comm= 2>/dev/null | grep -qx Filza || { [ -n '$filza_bin' ] && nohup env HOME=/var/mobile '$filza_bin' >/dev/null 2>&1 & }" 2>/dev/null || true
-    ok "Deployed + Filza restarted"
-
-    # Start crash monitor (captures log + detects kernel panic)
-    if ! $SAFE_MODE; then
-        crash_monitor "$IP" "$DATA_DIR/last_crash.log"
-    fi
-
-    stage "3/5" "Waiting for exploit... (phone is working)"
     if $SAFE_MODE; then
-        echo -e "  ${C_AMB}  Safe mode  -  exploit will NOT run. Only UI hooks active.${NC}"
-        echo -e "  ${C_DIM}  Run './W0lfSword safe off $IP' and restart Filza to attempt exploit.${NC}"
+        ok "Package installed; Filza restart requested."
+        info "Safe-mode flag verified before installation. Check Filza on the device to confirm it opened."
         log_script "adderall safe deploy: $IP ($DEV_MODEL iOS $IOS_VER)"
         echo "{\"timestamp\":\"$(date -Iseconds)\",\"device\":\"$IP\",\"ios\":\"$IOS_VER\",\"result\":\"safe_mode\"}" >> "$DATA_DIR/history.json"
         return 0
     fi
+    ok "Deployed + Filza restarted"
+
+    # Start crash monitor (captures log + detects kernel panic)
+    crash_monitor "$IP" "$DATA_DIR/last_crash.log"
+
+    stage "3/5" "Waiting for exploit... (phone is working)"
     local i
     for ((i=1; i<=12; i++)); do
         progress_bar "$i" 12 "[3/5] Waiting for exploit"
@@ -6837,9 +6961,20 @@ cmd_diff() {
 explain_text() {
     local cmd="${1:-help}"
     case "$cmd" in
+        research)
+            cat "$PROJECT_DIR/research/upstream_ios_projects.md"
+            ;;
         adderall)
             cat <<'EOF'
-adderall  -  the everything command.
+adderall  -  build and deploy the W0lfSword tweak.
+Usage: ./W0lfSword adderall [options]
+  --help     Show this help and exit.
+  --safe     Require the device's safe-mode flag before copying the package.
+  --usb      Require USB SSH transport.
+  --yes      Skip routine confirmations.
+  -vv        Show build and deployment diagnostics.
+  --test and --force-jb are incompatible with --safe.
+
   1. Installs missing build tools AUTOMATICALLY (clang, dpkg, THEOS,
      libimobiledevice)  -  zero questions
   2. Finds your phone over USB or WiFi and pairs it (tap TRUST on the phone)
@@ -6849,12 +6984,11 @@ adderall  -  the everything command.
   4. Checks your iOS version is supported by the offset table
   5. Compiles the tweak ON THIS COMPUTER (Theos + clang)
   6. Copies the .deb to the phone and installs it (needs OpenSSH on the phone)
-  7. Restarts Filza and waits ~12s while the kernel exploit runs
-  8. Reads the phone's log and tells you if the sandbox escaped
+  7. Requests a Filza restart. In safe mode, check the device to confirm
+     Filza opened. A regular deployment continues to verify the result.
 
-  It does NOT install Filza (you sideload that yourself), and it does
-  NOT jailbreak the phone (that must already be done). Everything it
-  does is undone by a reboot. Safe mode (--safe) skips the exploit.
+  Use a jailbroken test device with Filza and OpenSSH installed.
+  The package and safe-mode flag persist on the device after reboot.
 EOF
             ;;
         nojailbreak|nj)
@@ -6895,15 +7029,26 @@ mobilegestalt  -  full MobileGestalt editing (Chain F).
     1. 'list' shows the key catalog (names like dynamic-island, plus the
        raw base64 key for anything else)
     2. 'set <name> <value>' / 'unset <name>' edits CacheExtra atomically
-       (temp file + rename, mobile:mobile ownership preserved, read-back
-       verified). Every write keeps a rolling backup on the device.
-    3. 'dump' prints the full CacheExtra; 'backup' pulls the backup file
-    4. 'respring' (or --respring) kills backboardd so SpringBoard
+       (mkstemp in the same dir, owner/mode preserved, fsync, read-back
+       verified, rollback on failure). Writes are validated against the
+       device BuildVersion/ProductType and keep an immutable
+       OriginalMobileGestalt.plist plus a pre-edit rolling backup.
+    3. 'set-cachedata <name> <int>' / 'get-cachedata <name>' edits the
+       CacheData blob via a fail-closed libMobileGestalt offset lookup
+       (internal-build, internal-install, has-internal-bundle,
+       device-class-number). 'reset' deletes the cache (reboot required);
+       'restore' writes back OriginalMobileGestalt.plist.
+    4. 'dump' prints the full CacheExtra; 'backup' pulls the backup (USB:
+       rolling backup; SSH: .mg-original if present, else .mg-backup)
+    5. 'respring' (or --respring) kills backboardd so SpringBoard
        re-reads the cache
 
   Transport: USB/AFC into the Filza Arctic app's Documents (non-jailbroken
   device, no SSH) - the tweak polls for command files and answers with a
   result file. Works on iOS 18.0 - 26.0.1 (the DarkSword range).
+  With --ssh <ip> the cache is edited over SSH; restore prefers the
+  immutable .mg-original, then the rolling .mg-backup, and fails clearly
+  if neither exists or the copy fails.
 
   Warning: wrong values can cause bootloops. Keep a backup (mobilegestalt
   backup) and revert with 'mobilegestalt restore' if something misbehaves.
@@ -7119,11 +7264,16 @@ EOF
             ;;
         cve)
             cat <<'EOF'
-cve  -  the tracked CVE catalog (C5.1/C5.2).
+cve  -  the tracked CVE catalog (C5.1/C5.2) + offline Apple advisory DB.
   Lists researched CVEs with class, component, fixed version and live
   status. Filters: kernel, userspace, sandbox, tcc, ssv, live. The
   catalog is filled by the C5 research campaign; entries marked
   research are not yet confirmed on hardware.
+  Advisory database subcommands (offline snapshot from apple-cve):
+    search <text> | module <name> | itw | bugzilla <id>
+    candidates [--module X] [--itw] | snapshot | summary | join | refresh
+  The group filters keep rendering research/cve_catalog.tsv; the
+  subcommands query scripts/apple_cve_db.py.
 EOF
             ;;
         poclab)
@@ -7220,6 +7370,62 @@ mha  -  MobileHouseArrest re-sign (K4.12).
   After install, the tweak logs '[MCM] *** CONTAINER ACCESS ACTIVE' in
   /tmp/FilzaTweak.log. Research tool  -  the IPA is for testing.
   Usage: ./W0lfSword mha <Filza.ipa> [out.ipa]   (needs ldid)
+EOF
+            ;;
+        airlift)
+            cat <<'EOF'
+airlift  -  AirLift PoC (0xjohnnydev/airlift, MIT).
+  AirTraffic Books-sync sandbox escape for iOS 27.0 (24A437). A Book
+  asset's Persistent ID supplies the source path and FileComplete.AssetPath
+  the destination under /var/mobile/Media; the destination check only looks
+  at the path string, so a relative symlink in the extracted ZIP is moved
+  into Media and used to move a canary to /var/tmp.
+  Usage:
+    ./W0lfSword airlift --make-only <dir>       build ZIP + Books.plist (any OS)
+    ./W0lfSword airlift --device <UDID>         run the PoC (macOS host)
+    ./W0lfSword airlift --device <UDID> --allow-untested-build
+  The device run needs macOS (MobileDevice + AirTrafficHost private
+  frameworks); pocs/airlift/host.m is built with `make -C pocs/airlift`.
+  Upstream gate: iOS 27.0 build 24A437. The override lets the same wire
+  protocol be tried on other 27.x builds (untested).
+  See pocs/airlift/README.md and research/revealer_projects.md.
+EOF
+            ;;
+        bl_sbx)
+            cat <<'EOF'
+bl_sbx  -  itunesstored/bookassetd SQLite write-escape host tool.
+  Fresh clean-room implementation (no upstream code copied) for the
+  bl_sbx technique: patch downloads.28.sqlitedb asset rows and a validated
+  MobileGestalt plist, stage them over AFC, and drive the daemon chain
+  (bookassetd UUID from syslog, SIGSTOP/SIGKILL, local HTTP server, bounded
+  syslog marker waits, optional respring) with backups and restore-on-error.
+  Affected upstream range: iOS 17.4-18.7.4 and 26.0-26.2b1 (verify 18.7.5+);
+  refuses builds >= 23C5033h. Device path needs pymobiledevice3 + --yes.
+  Usage:
+    ./W0lfSword bl_sbx --prepare <dir> [--book-uuid <uuid>] ...
+    ./W0lfSword bl_sbx --device <udid> --yes [--respring]
+  See pocs/bl_sbx/README.md and research/bug_bounty_findings_2026-12-14.md.
+EOF
+            ;;
+        tcc)
+            cat <<'EOF'
+tcc  -  TCC.db SQL tool + on-device tcc_escape module (Chain B / BB-007).
+  Host side (scripts/tcc_sql.py): fixture schema init, grant/revoke/list/
+  inspect a pulled TCC.db, emit parameterized SQL for the on-device module,
+  and manage Apple Security Bounty's TCC Target Flag (integrity_flag table,
+  key='integrity_flag', value 0/1). On-device module
+  (kexploit/tcc_escape.{h,m}) uses sqlite3 with backup/transaction/read-back
+  verification and mobile:mobile ownership preservation; it supports access
+  grant/revoke plus Target Flag set/get/reset/capture
+  (tcc_escape_set_integrity_flag / _get_integrity_flag /
+  _reset_integrity_flag / _capture_target_flag). It requires the kernel/root
+  escape or an equivalent root write route; access changes need tccd restart,
+  Target Flag changes do not.
+  Usage:
+    ./W0lfSword tcc <init|grant|revoke|list|inspect|emit-grant|emit-revoke> ...
+    ./W0lfSword tcc flag <create|inspect|set|reset|check> <db> [value] [--json]
+    ./W0lfSword tcc <flag-create|flag-inspect|flag-set|flag-reset|flag-check> <db> [value] [--json]
+  See pocs/tcc/README.md and research/bug_bounty_findings_2026-12-14.md.
 EOF
             ;;
         panic)
@@ -7335,9 +7541,8 @@ EOF
             cat <<'EOF'
 commands  -  the command index.
   Every user-facing command in one table, grouped, with its CLI aliases
-  and its interactive menu key. The index, the menu, the menu shortcuts
-  line and this help text are all generated from one registry inside the
-  script, so they cannot disagree with each other.
+  and its interactive menu key. The same registry supplies keys for
+  the menu and the full index.
 
   'commands <name>'  detail for one command (aliases, group, menu key,
                      flags like [root] or [crashes phone]).
@@ -7348,25 +7553,11 @@ commands  -  the command index.
   Use 'explain <name>' for the long-form writeup of a single command.
 EOF
             ;;
-        help)
-            cat <<'EOF'
-W0lfSword  -  iOS kernel exploit toolkit, one script.
-
-What you need:
-  1. A jailbroken iPhone with MobileSubstrate
-  2. Filza already installed (this tool does NOT sideload it)
-  3. OpenSSH running on the phone (root over WiFi)
-  4. Build tools on this computer ('sudo ./W0lfSword setup')
-
-Then: sudo ./W0lfSword adderall   (first time: adderall --safe)
-
-Run 'explain <command>' for plain-English details on any command.
-EOF
-            ;;
+        help) cmd_help;;
         *)
             cat <<'EOF'
 explain  -  plain-English explanations of commands.
-Usage: ./W0lfSword explain <command>   (e.g. explain adderall)
+Usage: ./W0lfSword explain <command>   (e.g. explain config)
 EOF
             explain_doc_index
             ;;
@@ -7374,9 +7565,13 @@ EOF
 }
 
 cmd_explain() {
+    local cmd="${1:-}"
+    if [ "$cmd" = "help" ]; then
+        cmd_help
+        return
+    fi
     show_header
     echo ""
-    local cmd="${1:-}"
     if [ -n "$cmd" ]; then
         section "explain: $cmd"
         echo ""
@@ -7386,7 +7581,6 @@ cmd_explain() {
         echo ""
         explain_text ""
         echo ""
-        echo -e "  ${C_DIM}Try: ${C_FROST}./W0lfSword explain adderall${NC}"
     fi
     echo ""
 }
@@ -7455,7 +7649,7 @@ print(json.dumps({"count": len(rows), "commands": rows}, indent=2))
         echo ""
         printf "  ${C_FROST}%-11s${NC} %s\n" "usage"   "./W0lfSword $name"
         [ "$aliases" = "-" ] || printf "  ${C_FROST}%-11s${NC} %s\n" "aliases" "${aliases//,/ }"
-        [ "$slot" = "-" ]    || printf "  ${C_FROST}%-11s${NC} %s ${C_DIM}(menu row)${NC}\n" "menu key" "$slot"
+        [ "$slot" = "-" ]    || printf "  ${C_FROST}%-11s${NC} %s ${C_DIM}(interactive menu)${NC}\n" "menu key" "$slot"
         [ "$shortcut" = "-" ] || printf "  ${C_FROST}%-11s${NC} %s ${C_DIM}(menu shortcut + CLI key)${NC}\n" "key" "$shortcut"
         printf "  ${C_FROST}%-11s${NC} %s\n" "group"    "$group"
         printf "  ${C_FROST}%-11s${NC} %s\n" "does"     "$summary"
@@ -7498,7 +7692,7 @@ print(json.dumps({"count": len(rows), "commands": rows}, indent=2))
         done
     done
     echo ""
-    hint "menu key = interactive menu row · key = works in the menu and on the CLI"
+    hint "menu key = works in the interactive menu · key = works in the menu and on the CLI"
     hint "detail for one command: ./W0lfSword commands <name> · docs: ./W0lfSword explain <name>"
     echo ""
 }
@@ -7508,81 +7702,31 @@ print(json.dumps({"count": len(rows), "commands": rows}, indent=2))
 # ═══════════════════════════════════════════════════════════════
 
 cmd_help() {
-    show_header
-    echo ""
-    section "Usage"
-    echo -e "  ${C_FROST}./W0lfSword${NC}              Interactive menu (no args)"
-    echo -e "  ${C_FROST}./W0lfSword${NC} -v <cmd>     Verbose output"
-    echo -e "  ${C_FROST}./W0lfSword${NC} version      Show version + repo"
-    echo ""
-    section "What You Need First"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "1. Jailbreak" "A jailbroken iPhone (Dopamine, palera1n...) with MobileSubstrate"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "2. Filza" "Already installed on the phone  -  W0lfSword does NOT sideload it"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "3. SSH" "OpenSSH running on the phone, reachable via WiFi (root)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "4. Build tools" "Run: ${C_FROST}sudo ./W0lfSword setup${NC} then ${C_FROST}./W0lfSword doctor${NC}"
-    echo ""
-    section "Core Commands"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "build (b)"    "Compile + package .deb"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "deploy (d)"   "Install on device"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "status (s)"   "Project health overview"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "log (l) [n]"  "Fetch device log"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "monitor (m)"  "Real-time log tail"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "clean (c)"    "Clean build artifacts"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "targets (t)"  "Supported apps"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "tweaks (tw)"  "Tweak catalog  -  'tweaks install <id>' builds + deploys"
-    echo ""
-    section "Analysis & Config"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "audit"        "Static analysis + brace check + shellcheck + dead-fn scan + CLI consistency"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "commands"     "Full command index (cmds): groups · aliases · menu keys  --json"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "doctor"       "Check environment"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "offsets"      "iOS version coverage"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "config (g)"   "Menu behavior: animations, colors, wolf, prompt  -  show | set <k> <v> | edit | reset"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "exploits (e)" "Exploit technique matrix (K1.5)  -  <model> [ios] adds that device's compat verdict"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "chains"       "Attack chain catalog + stages (C5.3)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "cve [filter]" "CVE tracker: kernel|userspace|sandbox|tcc|ssv|live (C5.1/C5.2)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "poclab (o)"   "PoC lab: test found-but-unimplemented bugs  -  list | test <alac|libxml2-diff> (C6)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "mobilegestalt (mg)" "Full MobileGestalt editing: list | set | unset | dump | backup | restore - via Filza Arctic over USB, or SSH (Chain F)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "sbtweak (sbt)" "SpringBoard live tweaks: dock <1-12> (5-icon dock) | reset | status - TaskRop RemoteCall into SB (17-26.0.1)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "experimental" "Dev section: unfinished exploits, novel chains, device dump (red theme)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "toggle on|off" "Enable/disable tweak"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "history"      "Exploit stats + chart"
-    echo ""
-    section "Research (device-crashing PoCs  -  use at your own risk)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "poc list"     "Panic-PoC catalog"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "poc sep-panic [ip]" "SEP firmware panic (AppleKeyStore)  -  builds + deploys + fires"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "poc exr [ip]" "EXR ImageIO heap overflow trigger (CVE-2026-28990)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "poc applejpeg" "AppleJPEGDriver UAF  -  macOS/Xcode only (CVE-2026-20687)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "poc dirtyslide" "dyld slide OOB  -  macOS/Xcode only (CVE-2026-43724)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "fuzz (f)"      "ImageIO fuzz harness: mutate → push → open → crash capture (K4.2)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "kcwatch (w)"   "auto kernel-delta watcher: poll → ranged-fetch → XPF → report"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "readiness (r)" "full device report, no SSH needed: USB identity, app/tweak state (AFC log pull: spray/PCB/corrupt/escape), builds, release, offsets, kcwatch"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "mha <ipa>"    "Re-sign Filza as MobileHouseArrest → pre-exploit container access (K4.12)"
-    echo ""
-    section "Exploit Workflow"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "adderall (a)" "Auto-discover → build → deploy → verify${C_AMB} [root]${NC}  --force-jb: compile-time override for JB testbeds"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "nojailbreak (nj)" "USB install Filza + kernel R/W, no jailbreak (iOS 18-26.0.1)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "quick"        "One-shot exploit chain"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "update"       "Git pull + rebuild + redeploy"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "setup/install" "Install build tools for your OS${C_AMB} [root]${NC}"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "explain (x)"  "Plain-English explanations: explain <command>"
-    echo ""
-    section "Device & Debug"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "safe on|off"  "Enable/disable safe mode"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "reboot [ip]"  "SSH reboot device"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "crashlog"     "View last crash log"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "export [file]" "Zip logs + offsets for bug reports"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "report ..."     "Error reports: list saved, or file one as a GitHub issue"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "profile ..."   "Save/load exploit configs"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "device ..."   "Multi-device manager"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "usbliter8 (ul8)" "A12/A13 tethered jailbreak TUI (RP2350)${C_AMB} [root]${NC}"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "usbtest (u)"     "USB cable + pairing + data round-trip (harmless)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "panic"           "classify .ips panic logs → known CVEs (BB-032..037)"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "kernelcache"     "offline XPF offset research: resolve / diff / extract"
-    printf "  ${C_EYE}%-14s${NC} %s\n" "extract"        "unpack the built .deb and copy its tweak dylib out"
-    echo ""
-    echo -e "  ${C_DIM}Flags: -v verbose  -vv debug  -y/--yes skip prompts  -x/--explain explain a command  --json machine-readable (status/offsets/audit/commands)  adderall --usb: force USB SSH${NC}"
-    echo -e "  ${C_DIM}Tip: from menu, type 'b' to build, 'a' for adderall. Full index: ./W0lfSword commands${NC}"
-    echo ""
+    printf 'W0lfSword v%s\n' "$VERSION"
+    printf '\nUsage\n  ./W0lfSword                          Open the menu\n'
+    printf '  ./W0lfSword [options] <command> [args]\n'
+
+    printf '\nEveryday commands\n'
+    printf '  %-22s  %s\n' \
+        'doctor' 'Check local dependencies' \
+        'device list' 'List saved devices' \
+        'log [lines]' 'View recent device logs' \
+        'panic list' 'List saved panic reports' \
+        'diff' 'Review local changes' \
+        'config' 'Show menu preferences'
+
+    printf '\nCommand reference\n'
+    printf '  %-22s  %s\n' \
+        'commands' 'Browse the full command index' \
+        'commands <name>' 'Show details for one command' \
+        'commands --json' 'Print the index as JSON' \
+        'explain <name>' 'Read a plain-English guide'
+
+    printf '\nGeneral options\n'
+    printf '  %-22s  %s\n' \
+        '-v, --verbose' 'Show more output' \
+        '-vv, --debug' 'Show debug output' \
+        '-h, --help' 'Show this page'
 }
 
 # ═══════════════════════════════════════════════════════════════
@@ -7689,6 +7833,9 @@ main() {
         mobilegestalt|mg) cmd_mobilegestalt "${args[@]}";;
         sbtweak|sbt) cmd_sbtweak "${args[@]}";;
         experimental|exp|ex) cmd_experimental "${args[@]}";;
+        airlift)   cmd_airlift "${args[@]}";;
+        bl_sbx)    cmd_bl_sbx "${args[@]}";;
+        tcc)       cmd_tcc "${args[@]}";;
         # ── safety ────────────────────────────────────────────────
         safe|sf)   cmd_safe "${args[@]}";;
         toggle)    cmd_toggle "${args[@]}";;

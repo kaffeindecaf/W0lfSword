@@ -220,6 +220,21 @@ Does not prove:
   or outside the kernelcache text entirely. That is open, and it bounds this
   finding: "the 18.7.3 kernel text delta is exactly the 46285 fix" is a statement
   about text, not about the whole release.
+  **Update 2026-10-17/12-14 (`research/kc43512_sandbox_profile.md`):** the
+  follow-up found the sandbox kext's `__TEXT` grew by exactly +112 bytes
+  (single insertion at VA `0xfffffff0078078c7`, `__TEXT+0xce767`) and its only
+  changed code body (`0xfffffff009e62ba4`, 4992 B) differs by one immediate
+  `mov w3, #0x5d6 -> #0x646` (+112) — the length passed to the `"builtin
+  collection"` registration call. The inserted bytes are compiled sandbox
+  profile path literals (`PersistentConnection/com.apple.syncdefaultsd`,
+  `CrashReporter/PersistentConnection/com.apple.syncdefaultsd`); 26.1->26.2
+  shows the same pattern with `__TEXT` +13,616 B. Decoded SBPL deltas include
+  `syncdefaultsd` removing the `${HOME}/Library/${FRONT_USER_HOME}/Library/Logs/
+  PersistentConnection/com.apple.syncdefaultsd*` write exceptions and WebKit
+  Model/WebContent `com.apple.assets.read` filter changes. **Attribution to
+  CVE-2025-43512 is inference by elimination**, not a quoted component; exact
+  byte-to-clause mapping, runtime effect, and whether the advisory refers to one
+  of these deltas remain unproven (no device used).
 - anything about data/const segments. The method diffs code; a change in
   `__TEXT.__const`, `__DATA_CONST` or a trustcache blob would not appear.
 

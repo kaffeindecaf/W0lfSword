@@ -51,6 +51,7 @@ SOURCES="sandbox_escape.m \
   kexploit/Exception.m kexploit/Thread.m kexploit/VM.m kexploit/MigFilterBypassThread.m \
   kexploit/RemoteCall.m kexploit/PAC.m kexploit/mcm_bridge.m kexploit/container_access.m \
   kexploit/bad_query_escape.m \
+  kexploit/worse_query_escape.m kexploit/worse_query_policy.c kexploit/tcc_escape.m \
   SSV/SSVUtils.m \
   utils/hexdump.c utils/process.c utils/permission_utils.m utils/state.m utils/tweak_log.m utils/tweak_log_policy.c \
   kpf/patchfinder.m \

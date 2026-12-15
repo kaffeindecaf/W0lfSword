@@ -156,6 +156,20 @@
       "status": "available"
     },
     {
+      "id": "lightshield",
+      "name": "Lightshield (WebKit no-JIT)",
+      "description": "Disable WebKit JIT system-wide — lightweight Lockdown Mode alternative (forcequitOS/Lightshield)",
+      "ios_min": "15.0",
+      "ios_max": "27.2",
+      "socs": ["A12", "A13", "A14", "A15", "A16", "A17", "A18"],
+      "required_exploit": "userspace",
+      "jailbreak_required": true,
+      "files_modified": ["None (hook only; prefs at /var/mobile/Library/Preferences/cc.forcequit.lightshield.plist)"],
+      "dylib_template": "templates/lightshield.xm",
+      "substrate_target": "com.apple.WebKit",
+      "status": "available"
+    },
+    {
       "id": "badge_colors",
       "name": "Badge Color Changer",
       "description": "Recolor notification badges (Mugunghwa parity)",

@@ -4,11 +4,30 @@
 //
 //  On-device MobileGestalt cache editor for the non-jailbroken Filza Arctic
 //  path (and any path where this process holds root creds after the kernel
-//  escape). Replaces com.apple.MobileGestalt.plist CacheExtra entries
-//  atomically (temp file + rename in the same directory, ownership + mode
-//  preserved) and can respring via backboardd. Also exposes ls (list any
-//  directory via raw POSIX) and rm (delete icon-cache dirs under a strict
-//  whitelist) for white-icon recovery.
+//  escape). Replaces com.apple.MobileGestalt.plist CacheExtra/CacheData
+//  entries atomically (mkstemp in the same directory, fchmod/fchown, fsync,
+//  rename, read-back verify, rollback) and can respring via backboardd.
+//  Also exposes ls (list any directory via raw POSIX) and rm (delete
+//  icon-cache dirs under a strict whitelist) for white-icon recovery.
+//
+//  Ops (JSON {"op": ...}):
+//    status | get | set | unset | batch | dump | export | respring
+//    ls | rm                         (raw POSIX debug/recovery)
+//    restore                         restore Documents/gestalt-backups/
+//                                    OriginalMobileGestalt.plist (validated,
+//                                    verified read-back; original is never
+//                                    overwritten by edits)
+//    reset                           delete the cache plist (reboot warning)
+//    get-cachedata | set-cachedata   read/write an 8-byte CacheData slot by
+//                                    catalog name or raw key; the offset is
+//                                    resolved fresh from libMobileGestalt's
+//                                    Mach-O const data and validated
+//                                    fail-closed (bounds/alignment/ambiguity)
+//  Mutations verify CacheVersion == device BuildVersion and
+//  ThinningProductType (0+nc/Udy4WNG8S+Q7a/s1A) == device ProductType when
+//  available, and keep Documents/gestalt-backups/OriginalMobileGestalt.plist
+//  (first-run, never overwritten) plus a pre-edit rolling backup
+//  (com.apple.MobileGestalt.plist). Results may include a "warnings" array.
 //
 //  Host drives it by dropping a command JSON into the app's Documents dir:
 //    mg-cmd-<token>.json   -> processed by mg_poll_commands() (called from
