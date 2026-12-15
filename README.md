@@ -1,35 +1,157 @@
 # W0lfSword
 
-Filza tweak (`FilzaApplySandboxExt.dylib`) and host CLI for iOS kernel research.
+Filza tweak (`FilzaApplySandboxExt.dylib`), standalone test-harness app (`W0lfSword Hub`), and Linux/macOS host CLI for iOS kernel research.
 
-On supported iOS builds it runs DarkSword (`CVE-2025-43520`) for kernel R/W, sandbox escape, and SSV writes inside Filza. On Linux or macOS, the same CLI handles offline XPF offset resolution, kernelcache diffing, panic triage, and CVE lookups without a phone plugged in.
+On supported iOS builds it runs DarkSword (`CVE-2025-43520`) for kernel R/W, sandbox escape, and SSV writes inside Filza. On your computer, the same CLI handles offline XPF offset resolution, kernelcache diffing, panic triage, and CVE lookups without a phone plugged in.
 
 Use a test device you own. The kernel stage can panic a phone; rebooting clears in-memory patches, while anything written to disk stays. W0lfSword needs your own copy of Filza and is not a jailbreak or recovery tool.
+
+[Why W0lfSword](#why-use-w0lfsword) · [Quick start](#quick-start) · [Usage guide](#usage-guide) · [Device support](#device-support) · [How it works](#how-it-works) · [Building](#building-and-testing) · [Contributing](#contributing)
+
+<br>
+
+## Why use W0lfSword
+
+Most iOS kernel research setups end up as a pile of one-off scripts, hardcoded offsets, and fragile SSH commands. W0lfSword puts the device code and the host tooling in one repo with repeatable checks.
+
+- **Works without a phone attached.** Resolve kernelcache offsets with XPF, query `blacktop/ipsw-diffs` build deltas, check offset drift, classify `.ips` panic logs, and browse CVE/attack-chain catalogs straight from Linux or macOS.
+- **Builds iOS tweaks and IPAs on Linux.** Cross-compiles the tweak `.deb`, the shared static engine (`libw0lfengine.a`), and the standalone W0lfSword Hub `.ipa` via Theos and vendored `ldid`, with no Xcode or macOS required for builds.
+- **One CLI from check to deploy.** Auto-discover a test device, check exact `ProductType@Build` support, build, deploy over SSH or USB, stream logs, and collect crash reports non-destructively.
+- **Safety rails by default.** Includes `--safe` mode (UI hooks only, no kernel writes), staged `W0LF_TEST_MODE=1` progression (readonly -> write probe -> full chain), a 3-crash panic guard, and host-side C/Python test suites before anything touches hardware.
 
 <br>
 
 ## Quick start
 
+Clone the repository and open the interactive menu (or print the command index):
+
 ```bash
 git clone https://github.com/kaffeindecaf/W0lfSword.git
 cd W0lfSword
-./W0lfSword            # interactive menu (or ./W0lfSword commands)
+./W0lfSword            # interactive menu
+./W0lfSword commands   # full command list with aliases
 ```
 
 <br>
 
-### Device setup
+### Install build tools and check your setup
 
-Install the build toolchain (`sudo ./W0lfSword setup` on Linux, or `./W0lfSword setup` without `sudo` on macOS), then check your environment and device combination:
+Run the setup helper once, then verify your local toolchain:
 
 ```bash
-./W0lfSword doctor
+sudo ./W0lfSword setup   # Linux (installs Theos/dpkg/clang deps)
+./W0lfSword setup        # macOS (run WITHOUT sudo for Homebrew)
+
+./W0lfSword doctor       # verify toolchain
+./W0lfSword doctor --json  # machine-readable toolchain + connected USB device report
+```
+
+Before deploying anything to a phone, check your exact model and iOS version:
+
+```bash
 ./W0lfSword exploits iPhone14,7 26.0.1
 ```
 
-On a jailbroken test device with Filza and OpenSSH, start with `sudo ./W0lfSword adderall --safe` (installs UI hooks only and skips the kernel stage; pass `--usb` for USB instead of Wi-Fi).
+<br>
 
-On a non-jailbroken device (iOS 18.0-26.0.1), run `./W0lfSword explain nojailbreak` for the USB install flow with your own Filza IPA.
+## Usage guide
+
+Run `./W0lfSword explain <command>` anytime for plain-English docs, flags, and caveats for any subcommand.
+
+<br>
+
+### 1. Jailbroken test device (Filza + OpenSSH)
+
+Start in safe mode to verify packaging, SSH/USB transport, and UI hooks without touching kernel memory:
+
+```bash
+sudo ./W0lfSword adderall --safe          # Wi-Fi (auto-discovers device)
+sudo ./W0lfSword adderall --safe --usb    # USB transport
+```
+
+Day-to-day commands once deployed:
+
+```bash
+./W0lfSword monitor          # stream /tmp/FilzaTweak.log live
+./W0lfSword log 100          # fetch the last 100 log lines
+./W0lfSword safe on          # toggle UI-hooks-only mode
+./W0lfSword toggle on        # disable the tweak remotely without uninstalling
+./W0lfSword reboot           # reboot device over SSH
+```
+
+<br>
+
+### 2. Non-jailbroken device and W0lfSword Hub
+
+For iOS 18.0-26.0.1 without a jailbreak, inspect the USB install flow first (requires your own Filza IPA):
+
+```bash
+./W0lfSword explain nojailbreak
+./W0lfSword mha /path/to/Filza.ipa        # optional MobileHouseArrest re-sign build
+```
+
+If you want to test the shared engine without Filza, build the standalone **W0lfSword Hub** test-harness `.ipa` (includes boot offset checks, read-only kernel/cred probes, the L4 sandbox-escape test suite with per-probe timeouts, a safe-mode toggle, and JSON/text export):
+
+```bash
+make libengine
+bash scripts/build_hub_ipa.sh trollstore 1.0 --release
+```
+
+See [pocs/hub_shell/README.md](pocs/hub_shell/README.md) for TrollStore vs. free-account sideload entitlements and current Hub scope.
+
+<br>
+
+### 3. Offline kernelcache and offset research (host only)
+
+No device required:
+
+```bash
+./W0lfSword offsets                            # offset coverage across iOS versions
+./W0lfSword kernelcache resolve kc.img4        # resolve offsets with host xpf-cli
+./W0lfSword kernelcache diff kcA.img4 kcB.img4 # diff two kernelcaches
+./W0lfSword diffs                              # query precomputed blacktop/ipsw-diffs deltas
+./W0lfSword drift                              # flag offsets needing re-verification
+./W0lfSword kcwatch                            # poll new releases for offset shifts
+```
+
+<br>
+
+### 4. Panic collection and crash triage
+
+Copy `panic-full` logs off an unlocked, trusted USB device without deleting the phone's copies, then classify them or export a redacted triage bundle:
+
+```bash
+./W0lfSword panic usb                                           # default: libimobiledevice (--keep --filter)
+./W0lfSword panic usb --backend pymobiledevice3                 # optional read-only backend
+./W0lfSword panic usb --bundle .w0lfsword/panics/triage.json    # import + redacted JSON bundle
+./W0lfSword panic list                                          # list archived reports
+./W0lfSword panic analyze .w0lfsword/panics/<file>.ips          # map panic signature to tracked CVEs
+```
+
+Repeat USB imports are deduplicated by SHA-256. Pass a UDID from `idevice_id -l` if more than one phone is connected.
+
+For quick local text comparisons (plists, offset tables, logs), use:
+
+```bash
+bash scripts/file_diff.sh before.plist after.plist   # exits 0 identical, 1 different, 2 error
+```
+
+<br>
+
+### 5. Post-escape modules and research catalog
+
+```bash
+./W0lfSword cve [filter]       # browse CVE catalog (kernel, userspace, sandbox, tcc, ssv, live)
+./W0lfSword chains             # inspect tracked attack chains
+./W0lfSword mobilegestalt      # dump/edit/backup MobileGestalt keys (USB/AFC or --ssh)
+./W0lfSword sbtweak            # SpringBoard RemoteCall live tweak driver
+./W0lfSword tweaks             # browse/build/install Logos tweak templates
+./W0lfSword airlift            # AirLift Books-sync PoC (--make-only <dir> on any OS)
+./W0lfSword bl_sbx             # bl_sbx host tool (itunesstored/bookassetd write-escape research)
+./W0lfSword tcc                # TCC.db SQL tool and Target Flag helpers
+```
+
+Fuzzing harnesses, kernelcache writeups, and device-targeting PoCs (`poc`, `poclab`, `fuzz`) are documented in [research/README.md](research/README.md).
 
 <br>
 
@@ -48,39 +170,11 @@ Staged builds (`W0LF_TEST_MODE=1`) default to readonly offset checks before step
 
 <br>
 
-## Host CLI
-
-Everything here runs on Linux or macOS without modifying a phone. Run `./W0lfSword explain <command>` for flags and examples.
-
-<br>
-
-| Command | What it does |
-| --- | --- |
-| `doctor [--json]` | Checks the toolchain and prints a `ProductType@Build` compatibility report |
-| `offsets` | Shows kernel struct offset coverage by iOS version |
-| `kernelcache` | Extracts kernelcaches, resolves offsets with XPF, or diffs two builds |
-| `diffs` / `drift` | Queries `blacktop/ipsw-diffs` deltas and flags shifted offsets |
-| `kcwatch` | Checks new iOS releases for offset changes |
-| `panic usb [udid]` | Copies `panic-full` logs over USB into `.w0lfsword/panics/` without deleting them from the phone |
-| `panic analyze <file>` | Classifies a saved `.ips` panic log (`--bundle <out.json>` exports a redacted bundle) |
-| `cve [filter]` / `chains` | Searches the CVE and attack-chain catalogs |
-| `airlift` | Builds AirLift Books-sync PoC inputs (`--make-only <dir>`) or runs on macOS (`--device <udid>`) |
-
-<br>
-
-`panic usb` uses `libimobiledevice` (`idevice_id`, `idevicecrashreport --keep --filter`) by default and also supports `--backend pymobiledevice3` and `--bundle <out.json>`. Repeat imports are deduplicated; run `./W0lfSword panic list` to view saved logs.
-
-For quick local text diffs, run `bash scripts/file_diff.sh before.plist after.plist` (exits `0` identical, `1` different, `2` error).
-
-Kernelcache scripts, ImageIO fuzzers, and device-targeting PoCs live under [research/README.md](research/README.md).
-
-<br>
-
 ## How it works
 
 When Filza opens, `FilzaApplySandboxExt.dylib` installs its UI hooks (live log overlay, plus padlock bypass on jailbroken builds) and starts the exploit runner.
 
-DarkSword (`ICMPv6` socket spray + `IOSurface` physical OOB) sets up `kread`/`kwrite`. From there the tweak walks `proc -> ucred -> cr_label -> sandbox` to patch Filza's sandbox extensions (falling back to borrowing extensions from system daemons), then redirects vnode `v_data` pointers so Filza's normal browser can write through SSV.
+DarkSword (`ICMPv6` socket spray + `IOSurface` physical OOB) sets up `kread`/`kwrite`. From there the tweak walks `proc -> ucred -> cr_label -> sandbox` to patch Filza's sandbox extensions (falling back to borrowing extensions from `cfprefsd`, `securityd`, `notifyd`, or `lsd`), then redirects vnode `v_data` pointers so Filza's normal browser can write through SSV.
 
 <br>
 
@@ -97,9 +191,9 @@ DarkSword (`ICMPv6` socket spray + `IOSurface` physical OOB) sets up `kread`/`kw
 
 <br>
 
-## Building
+## Building and testing
 
-Needs Theos, `clang`, an iPhoneOS SDK, and `dpkg-deb`. Full Linux, macOS, and on-device setup notes are in [BUILD.md](BUILD.md).
+Needs Theos, `clang`, an iPhoneOS SDK, and `dpkg-deb`. Full Linux, macOS, and on-device build notes are in [BUILD.md](BUILD.md).
 
 ```bash
 make package                                           # debug .deb
@@ -110,12 +204,15 @@ bash scripts/build_hub_ipa.sh trollstore 1.0 --release # standalone W0lfSword Hu
 
 <br>
 
-### Host checks
+### Host verification
+
+All verification suites below run on the host without a phone:
 
 ```bash
-./W0lfSword audit
-bash scripts/check_host_verification.sh   # add --with-builds for Theos cross-builds
-bash scripts/regression.sh --skip-build
+./W0lfSword audit                         # static analysis, shellcheck, dead-fn scan, CLI consistency
+python3 -m pytest -q tests/               # Python unit tests
+bash scripts/regression.sh --skip-build   # compiled host C tests + policy checks (drop --skip-build to include Theos builds)
+bash scripts/check_host_verification.sh   # full pinned host verification (--with-builds for cross-builds)
 ```
 
 <br>
@@ -123,8 +220,9 @@ bash scripts/regression.sh --skip-build
 ## Project layout
 
 - [BUILD.md](BUILD.md) · [TESTING.md](TESTING.md) · [ROADMAP.md](ROADMAP.md)
-- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) · [docs/OFFSET_RESOLUTION_GUIDE.md](docs/OFFSET_RESOLUTION_GUIDE.md)
-- [pocs/hub_shell/README.md](pocs/hub_shell/README.md) (standalone W0lfSword Hub test-harness app)
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) · [docs/KERNEL_PRIMITIVES_API.md](docs/KERNEL_PRIMITIVES_API.md) · [docs/GLOSSARY.md](docs/GLOSSARY.md)
+- [docs/OFFSET_RESOLUTION_GUIDE.md](docs/OFFSET_RESOLUTION_GUIDE.md) · [docs/ADDING_NEW_DEVICE_VERSION.md](docs/ADDING_NEW_DEVICE_VERSION.md)
+- [pocs/hub_shell/README.md](pocs/hub_shell/README.md) (standalone W0lfSword Hub app)
 - [research/README.md](research/README.md) (kernelcache tooling, fuzzers, PoCs)
 
 <br>
@@ -148,11 +246,40 @@ mobilegestalt/, sbtweak/  MobileGestalt editor and SpringBoard RemoteCall driver
 tweaks/                   tweak catalog and Logos templates
 pocs/hub_shell/           W0lfSword Hub test-harness app
 research/, pocs/          fuzzing harness, kernelcache notes, PoCs
-docs/                     threat model, offset guide, glossary
-scripts/, tests/          host tooling, verification scripts, unit tests
+docs/                     threat model, offset guide, API reference, glossary
+scripts/, tests/          host tooling, verification scripts, C & Python unit tests
 ```
 
 </details>
+
+<br>
+
+## Contributing
+
+Contributions are welcome, especially host tooling improvements, new offset blocks, unit tests, and W0lfSword Hub features.
+
+<br>
+
+### Good places to start
+
+- Pick an open item from [ROADMAP.md](ROADMAP.md) (Section `0.0` for host tools, Section `L` for W0lfSword Hub).
+- Add or verify offsets for a new iOS build following [docs/ADDING_NEW_DEVICE_VERSION.md](docs/ADDING_NEW_DEVICE_VERSION.md) and [docs/OFFSET_RESOLUTION_GUIDE.md](docs/OFFSET_RESOLUTION_GUIDE.md).
+- Add host-side C or Python tests under `tests/` with a runner in `scripts/run_*_host_test.sh` wired into `scripts/regression.sh`.
+
+<br>
+
+### Conventions and PR checklist
+
+1. **CLI wiring:** If you add or rename a command in `W0lfSword`, update the registry, dispatch case, menu/help text, and `explain_text`, then confirm `python3 scripts/cli_consistency.py` reports 0 findings.
+2. **Roadmap stats:** If you check off or add items in `ROADMAP.md`, regenerate the summary table with `python3 scripts/roadmap_stats.py --write ROADMAP.md`.
+3. **Host checks before pushing:**
+   ```bash
+   python3 -m pytest -q tests/
+   bash scripts/regression.sh --skip-build
+   ./W0lfSword audit
+   ```
+4. **Be explicit about verification:** Clearly state whether a change was verified on the host only or tested on real hardware (and name the exact `ProductType` and iOS build). Never commit guessed offsets or unverified hardware claims.
+5. **Keep local artifacts out of git:** Device crash logs (`.w0lfsword/`), personal IPAs, and local bounty notes stay gitignored.
 
 <br>
 
