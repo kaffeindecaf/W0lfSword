@@ -4,8 +4,8 @@ _Source: the archived per-repo deep reads in `referenceforAI/RESEARCH.md`
 (sections "Mugunghwa" and "iDevice-Toolkit"). Both upstream trees were deleted
 from `referenceforAI/` on 2026-08-24; the provenance table at the top of
 RESEARCH.md carries the clone URLs and commits, so a fresh clone re-checks any
-line-level claim below. Catalog state is `tweaks/catalog.json` (13 rows:
-11 available, 2 planned)._
+line-level claim below. Catalog state is `tweaks/catalog.json` (14 rows:
+12 available, 2 planned)._
 
 ## What the two references actually are
 

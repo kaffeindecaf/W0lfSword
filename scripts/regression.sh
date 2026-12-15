@@ -187,6 +187,31 @@ else
     note "run_hub_log_host_test.sh missing — skipping"
 fi
 
+section "Hub app sandbox escape suite (L4.1-L4.4)"
+if [ -f scripts/run_hub_suite_host_test.sh ]; then
+    if bash scripts/run_hub_suite_host_test.sh >/tmp/regression_hub_suite.log 2>&1; then
+        ok "hub_suite_host_test ($(grep -c '^  ok ' /tmp/regression_hub_suite.log) checks)"
+    else
+        bad "run_hub_suite_host_test.sh — see /tmp/regression_hub_suite.log"
+    fi
+else
+    note "run_hub_suite_host_test.sh missing — skipping"
+fi
+
+section "Revealer Project ports (worse_query / AirLift / Lightshield / authd)"
+# AirLift ZIP/Books generator + run loop, the compiled worse_query policy
+# decisions, and static wiring for the Revealer upstream ports (CLI matrix,
+# Hub entitlement, tweak catalog, CVE rows, reference files).
+if [ -f scripts/run_revealer_tests.sh ]; then
+    if bash scripts/run_revealer_tests.sh >/tmp/regression_revealer.log 2>&1; then
+        ok "revealer host tests ($(grep -c '^  ok ' /tmp/regression_revealer.log) C policy checks + pytest)"
+    else
+        bad "run_revealer_tests.sh — see /tmp/regression_revealer.log"
+    fi
+else
+    note "run_revealer_tests.sh missing — skipping"
+fi
+
 section "ROADMAP STATS table (AUD.12)"
 # The table is generated from the file, and the audit fails while the two
 # disagree; this proves the check can fail (fixture mutations, incl. the real

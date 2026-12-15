@@ -3846,3 +3846,100 @@ at this offset" and not "this specific path is now denied". Nor is the attributi
 was evaluated on a device: no profile was run and no privilege path was exercised, so the
 claim that the pre-fix profile is the path 43512 describes stays open as K4.7c.
 
+---
+
+## T23 (2026-12-14) - Revealer Project ports + iPhone12,5 iOS 27.2 device research
+
+Scope: inspect every GitHub repository linked from <https://revealer.info/>
+(`0xjohnnydev/airlift`, `forcequitOS/worse_query`, `forcequitOS/Lightshield`,
+`SerotoninApp/Serotonin`, `hrtowii/authd_nday`), port the relevant code into
+W0lfSword, and do read-only/developer-services research on the connected
+iPhone 11 Pro Max (iPhone12,5, D431AP, A13/t8030, iOS 27.2 build 24B119).
+Detailed notes: `research/revealer_projects.md`; device evidence:
+`docs/verification/2026-12-14-revealer/README.md`.
+
+### Code / wiring landed
+
+- `kexploit/worse_query_escape.{h,m}` + `kexploit/worse_query_policy.{h,c}`
+  (GPL-3.0 upstream technique, attributed to Taj C / forcequitOS): App Group
+  `Library/Caches` symlink → containermanagerd class-7/part-3 sandbox extension,
+  upstream flags/error codes, `worse_query_pathleak()` fsgetpath enumeration,
+  `worse_query_probe()`. Wired into `TweakExploit.m` fallback, `Makefile`,
+  `scripts/build_libengine.sh`, Hub app probe, and Hub IPA App Group entitlement.
+- `scripts/airlift_poc.py` + `pocs/airlift/{host.m,Makefile,README.md,LICENSE}` +
+  `./W0lfSword airlift` (MIT upstream, attributed to Johnny Franks). Added
+  `AIRLIFT_ALLOW_UNTESTED_BUILD=1` / `--allow-untested-build` to the host gate.
+- `tweaks/templates/lightshield.xm` + catalog row `lightshield` (MIT upstream,
+  attributed to Taj / forcequitOS; CFPreferences instead of libSandy).
+- `pocs/authd_nday/{poc_authd_ruleskip.c,poc.sh,README.md}` +
+  `CVE-2026-112430` CVE row (macOS only; patched in 27.2).
+- `pocs/serotonin/launchd_namecache_swap.c` + README (reference port of
+  `SwitchSysBin`; not linked into the 17–26 engine).
+- CLI: `exploit_matrix()` rows `worse_query` (26.7–27.2) and `airlift` (27.0),
+  selector picks `worse_query` after `bad_query`, `exploits` table, `chains a`
+  detail, CVE rows `worse_query`/`airlift`/`CVE-2026-112430`, `airlift` command.
+
+### Commands and results
+
+| command | rc | output | sha256 / result |
+|---|---|---|---|
+| `bash scripts/run_revealer_tests.sh` | 0 | 14 pytest passed + `checks=22 failures=0` + `WORSE_QUERY_POLICY_HOST_TEST PASS` | sha256 `6748866618ef773d285b5622aecd477572acb637727a8624f3e5750502a0eb40` |
+| `bash scripts/test_chain_select.sh` | 0 | `chain selector: 29 passed, 0 failed` | sha256 `edab5d850608f42c578c45a9f7f2865ac963c0bd3158f3f1cc7973b33749102a` |
+| `bash scripts/test_cve_catalog.sh` | 0 | `cve catalog: 15 passed, 0 failed` | TSV rows added |
+| `bash scripts/check_host_verification.sh --with-builds` | 0 | `host verification: 25 ok, 0 drift` | re-pinned chain-select, engine build/archive, app binary/static, new `revealer_tests` |
+| `bash scripts/regression.sh` | 0 | `Regression: 26 passed, 0 failed` | tweak 1.5.0-30, engine 854,784 B / 55 objects, hub app built |
+| `./W0lfSword audit` | 0 | `AUDIT PASSED` | 53 commands, 186 defs / 0 dead, shellcheck clean |
+| `bash tweaks/build_tweak.sh lightshield` | 0 | `.deb` built | 67,264 B arm64 dylib + `com.apple.WebKit` filter plist |
+| `bash scripts/build_hub_ipa.sh trollstore 1.1` | 0 | `.w0lfsword/dist/W0lfSwordHub-1.1-trollstore.ipa` | app-groups entitlement present in ldid -e output |
+| `./W0lfSword airlift --make-only /tmp/opencode/airlift-inputs` | 0 | JSON plan + archive.zip/Books.plist/expected.bin | 16-byte-token paths verified by tests |
+| `./W0lfSword airlift --device <udid>` (Linux) | 1 | JSON `ok:false`, "requires macOS (MobileDevice + AirTrafficHost private frameworks)" | expected refusal |
+| `python3 -m pytest -q tests/` | 0 | `82 passed, 10 subtests passed` | full test directory |
+
+### Device (iPhone 11 Pro Max, iPhone12,5, iOS 27.2 24B119, UDID 00008030-000D354C3A86802E)
+
+- `ideviceinfo` / `pymobiledevice3 lockdown info`: ProductType iPhone12,5,
+  HardwareModel D431AP, ProductVersion 27.2, BuildVersion 24B119,
+  CPUArchitecture arm64e; `dvt device-information` shows kernel-name
+  `/mach.release.t8030`, CPU `a13`, 6 CPUs.
+- `pymobiledevice3 apps list`: 250 apps; only non-system app is
+  `com.epicgames.FortniteGame`. No Filza / TrollStore / W0lfSword.
+- SSH via `iproxy 2222 22`: connection closed (no sshd).
+- `pymobiledevice3 mounter auto-mount`: DeveloperDiskImage mounted successfully
+  (personalized image ProductBuildVersion 27B52 warning from pymobiledevice3).
+- `pymobiledevice3 apps install [--developer] .w0lfsword/dist/W0lfSwordHub-1.1-trollstore.ipa`:
+  `ApplicationVerificationFailed ... 0xe800801c (No code signature found.)` -
+  ldid-only signing is rejected on this clean device, so the App Group-granted
+  Hub app cannot be installed without a valid Apple signing identity.
+- AFC `/var/mobile/Media`: `/Books`, `/Books/Sync`, `/Books/Sync/Database`,
+  `/Books/Sync/Artwork`, `/Books/MetadataStore/BookMetadataStore.sqlite` exist;
+  `/Books/Sync/Database` is empty; `/Books/Books.plist` and
+  `/Books/Sync/Books.plist` absent; `/Airlock` absent.
+- On-device AirLift StreamingZip check
+  (`pymobiledevice3/bin/python pocs/airlift/streamingzip_check.py --udid ...`):
+  rc 0; `com.apple.streaming_zip_conduit` replied `{"Status": "DataComplete"}`;
+  `a/b/c/jump` extracted as `S_IFLNK` with `LinkTarget "../../../var/tmp"`;
+  payload 78 bytes matched the canary; staged `/var/mobile/Media/cl-src-<token>`
+  removed via AFC (`cleanupComplete: true`). No Books state touched.
+
+### Artifacts
+
+- `research/revealer_projects.md`, `research/upstream_ios_projects.md`,
+  `research/README.md`
+- `kexploit/worse_query_{escape,policy}.{h,m,c}`,
+  `tests/worse_query_policy_host_test.c`,
+  `scripts/run_worse_query_policy_host_test.sh`
+- `scripts/airlift_poc.py`, `pocs/airlift/*`, `tests/test_airlift_poc.py`
+- `tweaks/templates/lightshield.xm`, `pocs/authd_nday/*`, `pocs/serotonin/*`
+- `tests/test_revealer_integration.py`, `scripts/run_revealer_tests.sh`
+- `docs/verification/2026-12-14-revealer/README.md`
+
+### What this pass does NOT prove
+
+The worse_query runtime escape was not executed on the iPhone: the device
+rejects ldid-only app signatures, so the Hub IPA with the App Group entitlement
+could not be installed (ROADMAP `REVEALER.7`). The AirLift device run needs a
+macOS host (this host is Linux); only the inputs and the read-only device state
+were verified. authd_nday is macOS-only and was not run on the iOS device.
+Serotonin's launchd namecache swap is a reference port only (iOS 16 offsets,
+not linked into the 17–26 engine).
+

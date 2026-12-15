@@ -75,6 +75,16 @@ cat > "$ENT" <<'EOF'
 	<true/>
 EOF
 [ "$MODE" = trollstore ] && printf '\t<key>platform-application</key>\n\t<true/>\n' >> "$ENT"
+# worse_query (iOS 26-27.2) needs an App Group container to swap Library/Caches
+# for a symlink. The entitlement is only honored where the signing grant allows
+# it (TrollStore/jailbreak/valid profile); the app skips the probe cleanly when
+# containerURLForSecurityApplicationGroupIdentifier returns nil.
+cat >> "$ENT" <<'EOF'
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.kaffeindecaf.w0lfsword</string>
+	</array>
+EOF
 printf '%s\n' '</dict>' '</plist>' >> "$ENT"
 
 echo "== 4/5 assemble Payload/$OUT_APP + sign + version bump =="

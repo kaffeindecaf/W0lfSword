@@ -282,8 +282,16 @@ check pressure_budget        "$ROOT" 0 91bd530e7bf386a527b9d56e01bae5812821c5a28
     'python3 scripts/check_pressure_budget.py'
 check pressure_budget_self   "$ROOT" 0 98be7a751526bbd282f158c2d0522a78acedb4f8f8797d2f7f78217b534fe9ad raw \
     'python3 scripts/check_pressure_budget.py --selftest'
-check test_chain_select      "$ROOT" 0 9a596a45ef210f9b0238c8c2fc595887a88b66e8b260818a02798e2d2092fbc6 raw \
+# re-pinned 2026-12-14 (Revealer ports): the chain selector gained the
+# worse_query row (26.7–27.2) and three golden cases (26.7/27.2 worse_query,
+# 27.2 A12/A13 usbliter8 precedence, 27.3 no-chain), so the grid output moved.
+check test_chain_select      "$ROOT" 0 edab5d850608f42c578c45a9f7f2865ac963c0bd3158f3f1cc7973b33749102a raw \
     'bash scripts/test_chain_select.sh'
+# 2026-12-14 (Revealer ports): new host suite — AirLift ZIP/Books generator +
+# run-loop tests, worse_query policy decisions, and static wiring checks for
+# worse_query, Lightshield, authd_nday, Serotonin reference and the CLI matrix.
+check revealer_tests         "$ROOT" 0 6748866618ef773d285b5622aecd477572acb637727a8624f3e5750502a0eb40 raw \
+    'bash scripts/run_revealer_tests.sh'
 # The trm_shell harness is the one host check whose raw output cannot be byte
 # stable (it prints live df/date/loadavg/pid AND host identity): rc + the
 # canonical hash instead, with the compiler preamble dropped (canon-trm).
@@ -349,15 +357,18 @@ if [ "$WITH_BUILDS" = 1 ]; then
 # argument was a hard compile error in the debug build), and terminal/trm_shell.c
 # grew tail/wc, which the W0lfTerm app compiles directly - so the archive, the
 # linked app binary and its nm/string list all moved. Same object count (53).
-check engine_lib_build "$ROOT" 0 9512ce2f1a32feb6cdd8696bc6d93ee5198504216e6efa3b211a959d791519e3 raw \
+# re-pinned 2026-12-14 (Revealer ports): the engine gained
+# kexploit/worse_query_escape.m + kexploit/worse_query_policy.c (53 -> 55
+# objects), so the build log, the archive and the linked W0lfTerm binary moved.
+check engine_lib_build "$ROOT" 0 2f47a334df65f925c63e3c250639cbeaf3ff283eff63276ea1fdbffe41a56679 raw \
             'THEOS=${THEOS:-$HOME/theos} make libengine'
         got_ar=$(sha256sum .theos/libengine/libw0lfengine.a | cut -d' ' -f1)
-        if [ "$got_ar" = cf9a6343100ae2da92e9617adc5252dc8a92d75b47d5ed2dbb539435361c195c ]; then
+        if [ "$got_ar" = c662def022c4dc88a06e5f20a1e2ed9173ef8eb1c3d849064fa8323716e053e4 ]; then
             printf 'ok   %-34s %s\n' "engine_lib_archive" "${got_ar:0:16}..."
             PASS=$((PASS + 1))
         else
             printf 'BAD  %-34s sha256=%s\n     want %s\n' "engine_lib_archive" "$got_ar" \
-                cf9a6343100ae2da92e9617adc5252dc8a92d75b47d5ed2dbb539435361c195c
+                c662def022c4dc88a06e5f20a1e2ed9173ef8eb1c3d849064fa8323716e053e4
             FAIL=$((FAIL + 1))
         fi
         # 2) app build: the log varies only in compile order + zip mtimes (canon
@@ -371,12 +382,14 @@ check engine_lib_build "$ROOT" 0 9512ce2f1a32feb6cdd8696bc6d93ee5198504216e6efa3
         got_bin=$(sha256sum "$TERM_SRC/dist/Payload/W0lfTerm.app/W0lfTerm" | cut -d' ' -f1)
         # Re-pinned 2026-09-22 (ANIM.4): the app gained the status pill (new view
         # code, new version label 0.22), so the linked binary moved.
-        if [ "$got_bin" = 26924c23843b7b61b5aeeb9fd706a3df91dd784117fa230724386a9fe37b659a ]; then
+        # re-pinned 2026-12-14 (Revealer ports): the engine archive gained the
+        # worse_query objects, so the linked W0lfTerm binary moved again.
+        if [ "$got_bin" = 21ba00b4991c1c36f804e9e2b32e6a7bc4630ca03c5e2f3b59da0f7c854ce946 ]; then
             printf 'ok   %-34s %s\n' "app_binary" "${got_bin:0:16}..."
             PASS=$((PASS + 1))
         else
             printf 'BAD  %-34s sha256=%s\n     want %s\n' "app_binary" "$got_bin" \
-                26924c23843b7b61b5aeeb9fd706a3df91dd784117fa230724386a9fe37b659a
+                21ba00b4991c1c36f804e9e2b32e6a7bc4630ca03c5e2f3b59da0f7c854ce946
             FAIL=$((FAIL + 1))
         fi
         # 3) the app-side static check (llvm-nm: GNU nm cannot read Mach-O)
@@ -389,7 +402,9 @@ check engine_lib_build "$ROOT" 0 9512ce2f1a32feb6cdd8696bc6d93ee5198504216e6efa3
     #    (_kexploit_state_poisoned + _term_bridge_state_poisoned, plus the strings
     #    a reader of the log sees when the engine refuses to close the spray).
         # shellcheck disable=SC2016  # eval'd command string: the expansion is the point
-        check app_static_symbols "$TERM_SRC" 0 24c179631d7a3d90ebc7da04e09b6bfa0fc85427b1c8de293a0d136ba199dc25 raw \
+        # re-pinned 2026-12-14 (Revealer ports): the static check prints the
+        # linked binary's sha256, which moved with the worse_query objects.
+        check app_static_symbols "$TERM_SRC" 0 b953b4ad46a54a161d863d2741da05ffa14a5a4b4d4dd4b17fc9a0031f324a7c raw \
             'BIN=dist/Payload/W0lfTerm.app/W0lfTerm
              { echo "W0lfTerm app-side static check (linked binary produced by the 0.24 rebuild)"
                echo "binary: $BIN"

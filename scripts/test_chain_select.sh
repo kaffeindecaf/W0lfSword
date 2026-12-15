@@ -42,6 +42,11 @@ CASES=(
     "26.2|iPhone16,1|B|implemented|bad_query"
     "26.2|iPhone18,1|B|implemented|bad_query"
     "26.5|iPad17,1|B|implemented|bad_query"
+    # worse_query (forcequitOS) — App Group Library/Caches symlink, 26.7–27.2
+    # (A12/A13 units still match the usbliter8 bootchain row first, as before)
+    "26.7|iPhone14,7|B|implemented|worse_query"
+    "27.2|iPhone14,7|B|implemented|worse_query"
+    "27.2|iPhone12,5|D|implemented|usbliter8"
     # K5 D - bootchain: checkm8 (A9-A11) outranks usbliter8 (A12/A13)
     "15.6|iPhone8,1|D|research|checkm8"
     "27.0|iPhone8,1|D|research|checkm8"
@@ -51,7 +56,7 @@ CASES=(
     "16.0|iPhone8,1|E|pending|kfd"
     "16.6.1|iPhone14,7|E|pending|kfd"
     # no chain - one row per fallback reason
-    "26.7|iPhone14,7|-|-|-"      # kernel gate closed past the bad_query range
+    "27.3|iPhone14,7|-|-|-"      # kernel gate closed past the worse_query range (27.2)
     "16.9.1|iPhone14,7|-|-|-"    # outside kfd's 16.x range
     "15.6|iPhone14,7|-|-|-"      # below the DarkSword range
     "17.1|iPhone18,1|-|-|-"      # MTE device, no kernel R/W at all

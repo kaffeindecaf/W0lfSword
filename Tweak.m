@@ -1875,9 +1875,6 @@ __attribute__((constructor)) void TweakInit(void) {
         TweakLog("[Tweak] SAFE MODE — skipping exploit, sandbox escape, and kernel writes");
         TweakLog("[Tweak] Only UI hooks active. Delete /var/mobile/Documents/.filza_safe_mode to enable exploit.");
         installHooks(!sandboxConfirmedEscaped && !helperMode);
-        TweakLog("[Tweak] Safe mode — probing userspace container access (MCM + bad_query)");
-        userspace_container_probe();
-        bad_query_probe();
         return;
     }
 

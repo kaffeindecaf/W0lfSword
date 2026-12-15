@@ -23,6 +23,7 @@
 #define HUB_GUARD_SUCCESS_FILE "hub_last_success"
 #define HUB_GUARD_CRASH_FILE   "hub_crash_count"
 #define HUB_GUARD_DISABLE_FILE "hub_disable"
+#define HUB_GUARD_SAFE_FILE    "hub_safe_mode"
 #define HUB_GUARD_CRASH_LIMIT  3
 #define HUB_GUARD_PATH_MAX     1024
 
@@ -112,4 +113,28 @@ void hub_guard_mark_success(void) {
         fclose(sf);
     }
     unlink(crash);
+}
+
+int hub_guard_is_safe_mode(void) {
+    char path[HUB_GUARD_PATH_MAX];
+    if (hub_guard_path(path, sizeof(path), HUB_GUARD_SAFE_FILE) != 0) return 0;
+    return access(path, F_OK) == 0;
+}
+
+int hub_guard_set_safe_mode(int enabled) {
+    char path[HUB_GUARD_PATH_MAX];
+    if (hub_guard_path(path, sizeof(path), HUB_GUARD_SAFE_FILE) != 0) return -1;
+    if (enabled) {
+        FILE *sf = fopen(path, "w");
+        if (!sf) return -1;
+        fprintf(sf, "%lld\n", (long long)time(NULL));
+        fclose(sf);
+        return 0;
+    }
+    if (unlink(path) != 0 && errno != ENOENT) return -1;
+    return 0;
+}
+
+int hub_guard_kernel_allowed(void) {
+    return (!hub_guard_is_disabled() && !hub_guard_is_safe_mode()) ? 1 : 0;
 }

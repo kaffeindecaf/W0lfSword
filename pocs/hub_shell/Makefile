@@ -4,7 +4,8 @@ ARCHS = arm64
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = W0lfSwordHubShell
-W0lfSwordHubShell_FILES = main.m AppDelegate.m engine_stubs.m hub_guard.c hub_log.c
+W0lfSwordHubShell_FILES = main.m AppDelegate.m HubController.m HubUI.m \
+    engine_stubs.m hub_guard.c hub_log.c hub_suite.c hub_panic.c
 W0lfSwordHubShell_FRAMEWORKS = UIKit Foundation IOKit CoreFoundation
 W0lfSwordHubShell_PRIVATE_FRAMEWORKS = IOSurface
 W0lfSwordHubShell_LIBRARIES = z sandbox

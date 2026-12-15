@@ -124,3 +124,17 @@ CLAUDE.md
 
 # kc_localize.sh smoke-run bundles stay local (reproducible with one command)
 docs/verification/**/driver-*/
+
+# 2026-12-14 bounty session — AI agent working notes + raw device research data
+/research/agent_*.md
+/research/device_logs/
+
+# 2026-12-14 bounty findings/drafts (LOCAL ONLY — do not publish until Apple's
+# responsible-disclosure window)
+/research/bounty_report_drafts.md
+/research/bounty_shared_findings.md
+/research/bug_bounty_findings_2026-12-14.md
+/research/reference_repos_gap_analysis.md
+
+# WebKit bounty PoC carriers (LIVE findings — same local-only rule as /pocs/bb0*/)
+/pocs/webkit/
